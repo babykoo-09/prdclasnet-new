@@ -1,0 +1,273 @@
+@import "tailwindcss";
+@plugin "@tailwindcss/typography";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --font-sans: "Work Sans", -apple-system, "Segoe UI", Helvetica, sans-serif;
+  --font-mono: "Space Mono", "Courier New", Consolas, monospace;
+  --font-heading: "Archivo Black", Impact, "Arial Black", sans-serif;
+
+  /* User Custom Tailwind Palette */
+  --color-molten_lava: #780000;
+  --color-molten_lava-100: #180000;
+  --color-molten_lava-200: #310000;
+  --color-molten_lava-300: #490000;
+  --color-molten_lava-400: #620000;
+  --color-molten_lava-500: #780000;
+  --color-molten_lava-600: #c80000;
+  --color-molten_lava-700: #ff1616;
+  --color-molten_lava-800: #ff6464;
+  --color-molten_lava-900: #ffb1b1;
+
+  --color-brick_red: #c1121f;
+  --color-brick_red-100: #260406;
+  --color-brick_red-200: #4d070c;
+  --color-brick_red-300: #730b12;
+  --color-brick_red-400: #990e17;
+  --color-brick_red-500: #c1121f;
+  --color-brick_red-600: #eb2330;
+  --color-brick_red-700: #f05a64;
+  --color-brick_red-800: #f59198;
+  --color-brick_red-900: #fac8cb;
+
+  --color-papaya_whip: #fdf0d5;
+  --color-papaya_whip-100: #593c04;
+  --color-papaya_whip-200: #b17908;
+  --color-papaya_whip-300: #f5ae22;
+  --color-papaya_whip-400: #f9cf7b;
+  --color-papaya_whip-500: #fdf0d5;
+  --color-papaya_whip-600: #fdf2dc;
+  --color-papaya_whip-700: #fef5e5;
+  --color-papaya_whip-800: #fef9ed;
+  --color-papaya_whip-900: #fffcf6;
+
+  --color-deep_space_blue: #003049;
+  --color-deep_space_blue-100: #00090e;
+  --color-deep_space_blue-200: #00131d;
+  --color-deep_space_blue-300: #001c2b;
+  --color-deep_space_blue-400: #002539;
+  --color-deep_space_blue-500: #003049;
+  --color-deep_space_blue-600: #00679f;
+  --color-deep_space_blue-700: #00a0f7;
+  --color-deep_space_blue-800: #50c2ff;
+  --color-deep_space_blue-900: #a7e0ff;
+
+  --color-steel_blue: #669bbc;
+  --color-steel_blue-100: #122028;
+  --color-steel_blue-200: #233f51;
+  --color-steel_blue-300: #355f79;
+  --color-steel_blue-400: #477fa2;
+  --color-steel_blue-500: #669bbc;
+  --color-steel_blue-600: #85afc9;
+  --color-steel_blue-700: #a4c3d7;
+  --color-steel_blue-800: #c2d7e4;
+  --color-steel_blue-900: #e1ebf2;
+
+  /* Semantic UI Tokens */
+  --color-sidebar-ring: var(--sidebar-ring);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar: var(--sidebar);
+  --color-chart-5: var(--chart-5);
+  --color-chart-4: var(--chart-4);
+  --color-chart-3: var(--chart-3);
+  --color-chart-2: var(--chart-2);
+  --color-chart-1: var(--chart-1);
+  --color-ring: var(--ring);
+  --color-input: var(--input);
+  --color-border: var(--border);
+  --color-destructive: var(--destructive);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-accent: var(--accent);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-muted: var(--muted);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-secondary: var(--secondary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary: var(--primary);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-popover: var(--popover);
+  --color-card-foreground: var(--card-foreground);
+  --color-card: var(--card);
+
+  /* VoiceBox Sharp Geometry (0px mandatory) */
+  --radius-sm: 0px;
+  --radius-md: 0px;
+  --radius-lg: 0px;
+  --radius-xl: 0px;
+  --radius-2xl: 0px;
+}
+
+:root {
+  --background: #fffcf6;
+  --foreground: #003049;
+  --card: #fffcf6;
+  --card-foreground: #003049;
+  --popover: #fffcf6;
+  --popover-foreground: #003049;
+  --primary: #003049;
+  --primary-foreground: #fffcf6;
+  --secondary: #fef5e5;
+  --secondary-foreground: #003049;
+  --muted: #fef5e5;
+  --muted-foreground: #233f51;
+  --accent: #e1ebf2;
+  --accent-foreground: #003049;
+  --destructive: #c1121f;
+  --border: #c2d7e4;
+  --input: #a4c3d7;
+  --ring: #003049;
+  --radius: 0px;
+  --sidebar: #fef5e5;
+  --sidebar-foreground: #003049;
+  --sidebar-primary: #003049;
+  --sidebar-primary-foreground: #fffcf6;
+  --sidebar-accent: #e1ebf2;
+  --sidebar-accent-foreground: #003049;
+  --sidebar-border: #c2d7e4;
+  --sidebar-ring: #003049;
+  --chart-1: #003049;
+  --chart-2: #c1121f;
+  --chart-3: #669bbc;
+  --chart-4: #780000;
+  --chart-5: #f5ae22;
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  body {
+    @apply bg-background text-foreground;
+  }
+  html {
+    @apply font-sans;
+  }
+}
+
+.font-display {
+  font-family: "Archivo Black", Impact, "Arial Black", sans-serif;
+  font-weight: 400;
+}
+
+/* TipTap Rich-Text Editor (VoiceBox Sharp Editorial Style with Custom Palette) */
+.ProseMirror p.is-editor-empty:first-child::before {
+  content: attr(data-placeholder);
+  float: left;
+  color: #669bbc;
+  pointer-events: none;
+  height: 0;
+}
+
+.ProseMirror table {
+  border-collapse: collapse;
+  width: 100%;
+  margin: 1.25rem 0;
+  border-radius: 0px;
+}
+
+.ProseMirror th,
+.ProseMirror td {
+  border: 2px solid #003049;
+  padding: 0.5rem 0.75rem;
+  vertical-align: top;
+  text-align: left;
+  font-size: 0.875rem;
+}
+
+.ProseMirror th {
+  background-color: #fdf0d5;
+  font-weight: 700;
+  color: #003049;
+  text-transform: uppercase;
+  font-size: 0.75rem;
+  letter-spacing: 0.06em;
+}
+
+.ProseMirror blockquote {
+  border-left: 4px solid #c1121f !important;
+  background-color: #fef5e5;
+  padding: 0.75rem 1rem;
+  font-style: italic;
+  color: #003049;
+}
+
+.ProseMirror ul[data-type="taskList"] {
+  list-style: none;
+  padding: 0;
+}
+
+.ProseMirror ul[data-type="taskList"] li {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+}
+
+.ProseMirror ul[data-type="taskList"] li > label {
+  flex: 0 0 auto;
+  margin-top: 0.25rem;
+  user-select: none;
+}
+
+.ProseMirror ul[data-type="taskList"] li > div {
+  flex: 1 1 auto;
+}
+
+@page {
+  size: A4;
+  margin: 20mm;
+}
+
+@media print {
+  .no-print,
+  aside,
+  nav,
+  header,
+  button,
+  .print-hidden {
+    display: none !important;
+  }
+
+  body {
+    background-color: white !important;
+    color: #003049 !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  .print-container {
+    display: block !important;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+  }
+
+  .page-break-before {
+    page-break-before: always;
+    break-before: page;
+  }
+
+  h1, h2, h3, h4, h5 {
+    page-break-after: avoid;
+    break-after: avoid;
+  }
+
+  ul, ol, p, table {
+    page-break-inside: avoid;
+    break-inside: avoid;
+  }
+
+  a {
+    color: #003049 !important;
+    text-decoration: none !important;
+  }
+}

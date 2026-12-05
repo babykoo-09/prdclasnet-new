@@ -1,0 +1,6 @@
+{
+  "name": "Clasnet PRD",
+  "description": "AI-assisted Product Requirements Document workspace built with TypeScript, Next.js, and Supabase.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,195 @@
+================================================================================
+LAPORAN KESELURUHAN ISI, FITUR, DAN KEKURANGAN APLIKASI CLASNET PRD
+Tanggal Laporan : 2026-12-04
+Versi Aplikasi  : 0.1.0 (Next.js 16 + TypeScript + Tailwind CSS v4 + Supabase)
+================================================================================
+
+1. RINGKASAN UMUM APLIKASI
+--------------------------------------------------------------------------------
+Clasnet PRD adalah aplikasi web workspace untuk menyusun Product Requirements
+Document (PRD) terstruktur hingga 11 bab dengan bantuan Asisten AI, editor
+rich-text otomatis tersimpan, serta ekspor dokumen siap cetak (PDF).
+
+Arsitektur Utama:
+- Framework Frontend & API : Next.js 16.2.7 (App Router), React 19, TypeScript 5
+- Styling & Sistem Desain  : Tailwind CSS v4, gaya editorial tajam (0px radius,
+                             border struktural 2px, tanpa bayangan), font
+                             Archivo Black + Work Sans + Space Mono, serta palet
+                             warna kustom (papaya_whip, deep_space_blue,
+                             steel_blue, brick_red, molten_lava).
+- Rich-Text Editor         : TipTap v3 (StarterKit, Table, TaskList, TaskItem,
+                             Placeholder) + Marked + React Markdown + remark-gfm
+- State & Data Fetching    : TanStack React Query v5 + Zustand v5
+- Validasi & Form          : Zod v4 + React Hook Form
+- AI SDK                   : Vercel AI SDK (@ai-sdk/google, @ai-sdk/anthropic,
+                             @ai-sdk/openai)
+- Database & Autentikasi   : Mode Dual:
+                             (a) Supabase (PostgreSQL + RLS + Supabase Auth)
+                             (b) Mode Server Lokal (scrypt + HMAC cookie + store
+                                 per pengguna di memori saat env Supabase kosong)
+
+
+2. STRUKTUR HALAMAN & ISI KONTEN WEB
+--------------------------------------------------------------------------------
+A. Halaman Publik
+   1) / (Beranda)
+      - Hero editorial dengan penjelasan nilai utama Clasnet PRD.
+      - Pratinjau interaktif workspace 3 panel (Daftar Isi PRD, contoh Bab 01
+        sistem POS kedai kopi dengan skenario BDD, dan Asisten Penyusun PRD).
+      - Grid 6 kapabilitas inti produk.
+      - Otomatis mengarahkan pengguna yang sudah login langsung ke workspace.
+   2) /features (Fitur)
+      - Penjabaran 4 kapabilitas utama: Orkestrator AI Kontekstual, Kriteria
+        Acceptance BDD (Given-When-Then), Spesifikasi AI/ML (Bab 6), dan
+        Audit Kelayakan & Celah Risiko, serta ringkasan stack teknologi.
+   3) /pricing (Harga)
+      - 3 paket lisensi sekali bayar: Paket Lite ($2 / maks 3 PRD), Paket
+        Standard ($10 / maks 12 PRD - Populer), Paket Corporate ($50 / maks 100
+        PRD), serta informasi konfirmasi aktivasi manual via Email & WhatsApp.
+   4) /docs (Dokumentasi)
+      - Panduan 4 langkah penggunaan: Inisialisasi Ruang Proyek, Interaksi
+        dengan Asisten AI, Penyuntingan Rich-Text & Auto-Save, dan Ekspor PDF.
+   5) /about (Tentang)
+      - Visi produk, tantangan penulisan PRD manual, pendekatan Clasnet PRD,
+        kutipan editorial, dan profil pengembang (@diskonnekted).
+   6) /privacy (Kebijakan Privasi) & /terms (Syarat & Ketentuan)
+      - Kebijakan pengumpulan data, pemrosesan AI, isolasi data (RLS), hak
+        kepemilikan konten pengguna, dan penafian keluaran AI.
+
+B. Halaman Autentikasi
+   1) /login (Masuk)
+      - Login email + kata sandi.
+      - Kartu "Akun Sementara Workspace" (tombol "Masuk Instan" untuk langsung
+        masuk ke workspace, atau "Buat Kredensial" untuk menghasilkan email &
+        kata sandi sementara yang dapat disalin dan diuji login manual).
+      - Tombol OAuth GitHub (aktif otomatis saat kredensial Supabase diisi).
+   2) /register (Daftar)
+      - Formulir pendaftaran akun baru (Nama Lengkap, Alamat Email, Kata Sandi,
+        Konfirmasi Kata Sandi) dengan validasi panjang minimal & kecocokan.
+      - Dukungan alur verifikasi email Supabase maupun aktivasi instan lokal.
+   3) /auth/callback & /auth/signout
+      - Penanganan callback OAuth/verifikasi Supabase serta logout yang
+        membersihkan sesi Supabase dan cookie sesi lokal.
+
+C. Halaman Workspace (Terproteksi Login)
+   1) /projects (Otomatis Masuk ke Halaman Penyusun PRD)
+      - Pengguna yang login/mendaftar otomatis langsung diarahkan masuk ke
+        halaman Penyusun PRD proyek aktif pertamanya (/projects/[id]) agar
+        langsung melihat ruang kerja penyusunan PRD, bukan beranda biasa.
+   2) /projects/[id] (Halaman Penyusun PRD 3 Panel)
+      - Header atas: Badge "Akun Sementara" (jika akun tamu), email pengguna,
+        navigasi "Penyusun PRD" & "Daftar Proyek", dan tombol "Keluar".
+      - Sub-toolbar workspace: Tautan kembali "Daftar Proyek", label "Workspace
+        Penyusun PRD", toggle panel Daftar Isi & Asisten AI, serta "Export PDF".
+      - Panel Kiri (SectionNavigator): Daftar 11 bab PRD standar:
+        01. Executive Summary
+        02. Goals & Scope
+        03. Target Users
+        04. Functional Requirements (BDD)
+        05. UX & User Flows
+        06. AI/ML Requirements (terkunci otomatis jika proyek non-AI)
+        07. Non-Functional Requirements
+        08. Technical Architecture
+        09. Release Strategy
+        10. Risks & Open Questions
+        11. Appendix
+      - Panel Tengah (PrdEditor): Editor rich-text TipTap dengan toolbar
+        (Undo, Redo, H1/H2/H3, Bold, Italic, Inline Code, Bullet/Ordered List,
+        Task Checklist, Blockquote, Tabel 3x3), indikator status simpan otomatis
+        (Menyimpan / Tersimpan / Gagal), dan penghitung jumlah kata per bab.
+      - Panel Kanan (ChatPanel): Asisten Penyusun PRD dengan starter prompt,
+        kartu pertanyaan klarifikasi (pilihan ganda/teks singkat), penampil
+        outline PRD, pratinjau hasil draf bab dengan tombol "Masukkan ke
+        Dokumen" dan "Lanjut Bab Berikutnya".
+   3) /projects?view=list (Daftar Proyek)
+      - Pencarian proyek, filter kategori (Semua / AI-ML / Standar), kartu
+        progres penyelesaian bab, dialog pembuatan proyek baru (nama,
+        deskripsi, 9 pilihan domain, toggle fitur AI/ML), menu aksi cepat,
+        dan dialog konfirmasi hapus proyek.
+   4) PrintView (Tampilan Cetak / Export PDF)
+      - Halaman sampul formal PRD + metadata dokumen + gabungan seluruh bab
+        yang terisi dalam tata letak cetak rapi.
+
+
+3. ENDPOINT API & SKEMA DATABASE
+--------------------------------------------------------------------------------
+A. API Autentikasi:
+   - POST /api/auth/register      : Registrasi akun baru (scrypt / Supabase)
+   - POST /api/auth/login         : Login email & kata sandi
+   - POST /api/auth/temp-account  : Pembuatan akun sementara + proyek contoh
+   - POST /api/auth/logout        : Hapus sesi & cookie autentikasi
+   - GET  /api/auth/me            : Cek status & profil pengguna aktif
+
+B. API Proyek, Dokumen & AI:
+   - GET/POST        /api/projects
+   - GET/PATCH/DEL   /api/projects/[id]
+   - GET             /api/projects/[id]/sections
+   - GET/PATCH       /api/projects/[id]/sections/[section]
+   - GET             /api/projects/[id]/messages
+   - POST            /api/orchestrate
+   - GET             /api/test-db
+
+C. Skema Tabel Supabase (supabase/schema.sql):
+   - profiles, projects, prd_documents, prd_sections, conversations,
+     conversation_messages, ai_generations — seluruhnya dilengkapi kebijakan
+     Row-Level Security (RLS) berbasis auth.uid().
+
+
+4. DAFTAR KEKURANGAN & KETERBATASAN SAAT INI
+--------------------------------------------------------------------------------
+1. Penyimpanan Lokal Bersifat Sementara (In-Memory)
+   - Karena variabel lingkungan Supabase (NEXT_PUBLIC_SUPABASE_URL dan
+     NEXT_PUBLIC_SUPABASE_ANON_KEY) belum terisi di lingkungan saat ini,
+     seluruh akun lokal, akun sementara, proyek baru, isi bab, dan riwayat chat
+     disimpan di memori proses Node.js. Jika server restart/redeploy, data
+     proyek dan akun lokal akan kembali ke kondisi awal.
+
+2. Respons AI Pada Mode Lokal Masih Simulasi Statis
+   - Pada /api/orchestrate saat mode lokal aktif (!isSupabaseConfigured),
+     asisten AI mengembalikan respons simulasi terstruktur (pertanyaan, outline
+     11 bab, dan draf bab templat) dan belum memanggil LLM nyata (Gemini /
+     Claude / OpenAI).
+   - Selain itu, pada OrchestrateService (mode Supabase), jika API key LLM
+     belum diisi di env, sistem juga otomatis jatuh ke respons simulasi.
+
+3. Fitur Critique & Auto-Fix Belum Terimplementasi Penuh
+   - Helper client (src/lib/api.ts) mencantumkan endpoint critique
+     (/api/prd/[id]/critique dan /api/critique/[id]/apply-fix), tetapi route
+     API tersebut belum dibuat dan fungsi handleCritique di OrchestrateService
+     masih mengembalikan teks stub statis.
+   - Pencatatan token di trackAIGeneration masih menggunakan angka simulasi
+     (150 input / 350 output) dan label provider statis ('anthropic').
+
+4. Pengelolaan Akun & Upgrade Akun Masih Terbatas
+   - Belum tersedia fitur Lupa Kata Sandi / Reset Password, ubah nama profil,
+     ganti kata sandi, maupun hapus akun.
+   - Belum ada tombol konversi langsung dari Akun Sementara menjadi Akun
+     Permanen (pengguna harus keluar lalu mendaftar ulang).
+   - Login/Daftar via GitHub OAuth hanya aktif apabila proyek Supabase telah
+     dikonfigurasi.
+
+5. Fitur Lanjutan Editor & Ekspor Belum Lengkap
+   - Belum tersedia antarmuka untuk mengedit metadata proyek (nama proyek,
+     deskripsi, domain, atau mengubah status proyek AI/non-AI) di dalam
+     halaman editor, meskipun API PATCH /api/projects/[id] sudah ada.
+   - Ekspor baru mendukung Cetak / Simpan sebagai PDF (window.print()); belum
+     ada unduhan langsung file .md (Markdown), .docx (Word), atau salin JSON.
+   - Tombol "Masukkan ke Dokumen" pada pratinjau AI langsung menimpa seluruh
+     konten bab di editor tanpa dialog konfirmasi atau opsi sisip (append).
+   - Belum ada riwayat versi dokumen (version history), komentar, maupun
+     kolaborasi multi-pengguna real-time.
+
+6. Halaman Harga & Kuota Belum Terintegrasi Pembayaran Otomatis
+   - Paket harga di /pricing (Lite/Standard/Corporate) belum terhubung ke
+     payment gateway dan belum ada pembatasan kuota jumlah proyek otomatis di
+     backend berdasarkan paket langganan pengguna.
+
+7. Otomasi Pengujian & Kebersihan Kode Lanjutan
+   - Belum ada rangkaian unit test, integration test, maupun E2E automated
+     test (pengujian masih dilakukan melalui build, lint, dan uji HTTP manual).
+   - Masih terdapat 78 warning ESLint ringan (mayoritas tipe `any` pada kode
+     helper dan service lama), meski tidak ada error kompilasi maupun lint.
+
+================================================================================
+AKHIR LAPORAN
+================================================================================
