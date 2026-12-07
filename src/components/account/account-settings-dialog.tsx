@@ -3,8 +3,9 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { ShieldAlert, Sparkles, Trash2, UserCheck, KeyRound, GitBranch } from 'lucide-react';
+import { ShieldAlert, Sparkles, Trash2, KeyRound, GitBranch } from 'lucide-react';
 import {
   Dialog,
   DialogContent,
@@ -21,7 +22,6 @@ export interface AccountSummaryUser {
   id: string;
   email: string;
   name: string;
-  isTemporary: boolean;
   plan: PlanTier;
   mode: 'supabase' | 'local';
 }
@@ -30,7 +30,7 @@ interface AccountSettingsDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   user: AccountSummaryUser;
-  initialTab?: 'profile' | 'upgrade' | 'security';
+  initialTab?: 'profile' | 'security';
 }
 
 export function AccountSettingsDialog({
@@ -40,15 +40,10 @@ export function AccountSettingsDialog({
   initialTab = 'profile',
 }: AccountSettingsDialogProps) {
   const router = useRouter();
-  const [activeTab, setActiveTab] = useState<'profile' | 'upgrade' | 'security'>(initialTab);
+  const queryClient = useQueryClient();
+  const [activeTab, setActiveTab] = useState<'profile' | 'security'>(initialTab);
   const [name, setName] = useState(user.name);
   const [savingProfile, setSavingProfile] = useState(false);
-
-  // Upgrade temp account state
-  const [upgradeName, setUpgradeName] = useState(user.isTemporary ? '' : user.name);
-  const [upgradeEmail, setUpgradeEmail] = useState('');
-  const [upgradePassword, setUpgradePassword] = useState('');
-  const [upgrading, setUpgrading] = useState(false);
 
   // Password change state
   const [currentPassword, setCurrentPassword] = useState('');
@@ -91,38 +86,6 @@ export function AccountSettingsDialog({
       toast.error('Gagal terhubung ke server.');
     } finally {
       setSavingProfile(false);
-    }
-  };
-
-  const handleUpgradeAccount = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setUpgrading(true);
-    try {
-      const res = await fetch('/api/auth/upgrade-account', {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Requested-With': 'XMLHttpRequest',
-        },
-        body: JSON.stringify({
-          name: upgradeName,
-          email: upgradeEmail,
-          password: upgradePassword,
-        }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        toast.error(data.error || 'Gagal mengonversi akun sementara.');
-        return;
-      }
-      toast.success(data.message || 'Akun berhasil menjadi akun permanen!');
-      onOpenChange(false);
-      router.refresh();
-    } catch {
-      toast.error('Gagal terhubung ke server.');
-    } finally {
-      setUpgrading(false);
     }
   };
 
@@ -174,9 +137,11 @@ export function AccountSettingsDialog({
         toast.error(data.error || 'Gagal menghapus akun.');
         return;
       }
+      queryClient.clear();
       toast.success('Akun dan seluruh data proyek telah dihapus.');
       onOpenChange(false);
       router.replace('/login');
+      router.refresh();
     } catch {
       toast.error('Gagal terhubung ke server.');
     } finally {
@@ -209,19 +174,6 @@ export function AccountSettingsDialog({
           >
             Profil &amp; Paket
           </button>
-          {user.isTemporary && (
-            <button
-              type="button"
-              onClick={() => setActiveTab('upgrade')}
-              className={`rounded-none border-2 px-3 py-1.5 text-[11px] font-bold uppercase tracking-[0.06em] cursor-pointer ${
-                activeTab === 'upgrade'
-                  ? 'border-brick_red bg-brick_red text-papaya_whip-900'
-                  : 'border-brick_red bg-transparent text-brick_red hover:bg-brick_red hover:text-papaya_whip-900'
-              }`}
-            >
-              Simpan Akun Permanen
-            </button>
-          )}
           <button
             type="button"
             onClick={() => setActiveTab('security')}
@@ -293,59 +245,6 @@ export function AccountSettingsDialog({
           </div>
         )}
 
-        {activeTab === 'upgrade' && user.isTemporary && (
-          <form onSubmit={handleUpgradeAccount} className="space-y-4">
-            <div className="border-2 border-deep_space_blue border-l-4 border-l-brick_red bg-papaya_whip-700 p-3.5 text-xs text-deep_space_blue flex items-start gap-2.5">
-              <UserCheck className="h-4 w-4 text-brick_red shrink-0 mt-0.5" />
-              <p className="leading-[1.6]">
-                Konversikan akun sementara Anda menjadi akun permanen. Seluruh proyek, 11 bab PRD, riwayat chat, dan versi tetap tersimpan aman.
-              </p>
-            </div>
-
-            <div className="space-y-1.5">
-              <Label htmlFor="upg-name">Nama Lengkap</Label>
-              <Input
-                id="upg-name"
-                value={upgradeName}
-                onChange={(e) => setUpgradeName(e.target.value)}
-                placeholder="Nama Anda"
-                required
-              />
-            </div>
-
-            <div className="space-y-1.5">
-              <Label htmlFor="upg-email">Email Permanen</Label>
-              <Input
-                id="upg-email"
-                type="email"
-                value={upgradeEmail}
-                onChange={(e) => setUpgradeEmail(e.target.value)}
-                placeholder="nama@perusahaan.com"
-                required
-              />
-            </div>
-
-            <div className="space-y-1.5">
-              <Label htmlFor="upg-pass">Kata Sandi Baru</Label>
-              <Input
-                id="upg-pass"
-                type="password"
-                minLength={6}
-                value={upgradePassword}
-                onChange={(e) => setUpgradePassword(e.target.value)}
-                placeholder="Minimal 6 karakter"
-                required
-              />
-            </div>
-
-            <div className="flex justify-end pt-2">
-              <Button type="submit" disabled={upgrading}>
-                {upgrading ? 'Mengonversi...' : 'Simpan Jadi Akun Permanen'}
-              </Button>
-            </div>
-          </form>
-        )}
-
         {activeTab === 'security' && (
           <div className="space-y-6">
             <form onSubmit={handleChangePassword} className="space-y-3 border-b-2 border-steel_blue-800 pb-5">
@@ -353,18 +252,16 @@ export function AccountSettingsDialog({
                 <KeyRound className="h-4 w-4 text-brick_red" />
                 Ganti Kata Sandi
               </div>
-              {!user.isTemporary && (
-                <div className="space-y-1.5">
-                  <Label htmlFor="cur-pass">Kata Sandi Saat Ini</Label>
-                  <Input
-                    id="cur-pass"
-                    type="password"
-                    value={currentPassword}
-                    onChange={(e) => setCurrentPassword(e.target.value)}
-                    required
-                  />
-                </div>
-              )}
+              <div className="space-y-1.5">
+                <Label htmlFor="cur-pass">Kata Sandi Saat Ini</Label>
+                <Input
+                  id="cur-pass"
+                  type="password"
+                  value={currentPassword}
+                  onChange={(e) => setCurrentPassword(e.target.value)}
+                  required
+                />
+              </div>
               <div className="space-y-1.5">
                 <Label htmlFor="new-pass">Kata Sandi Baru</Label>
                 <Input

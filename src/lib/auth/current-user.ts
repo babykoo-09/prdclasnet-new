@@ -23,7 +23,7 @@ export async function getCurrentUser(
       data: { user },
     } = await supabase.auth.getUser();
 
-    if (!user) return null;
+    if (!user || user.is_anonymous) return null;
 
     let plan = normalizePlanTier(
       (user.user_metadata?.plan as string | undefined) || 'free'
@@ -50,7 +50,6 @@ export async function getCurrentUser(
         (user.user_metadata?.full_name as string | undefined) ||
         user.email?.split('@')[0] ||
         'Pengguna',
-      isTemporary: Boolean(user.is_anonymous),
       plan,
       mode: 'supabase',
     };
@@ -68,10 +67,10 @@ export async function getCurrentUser(
   if (!verified) return null;
 
   const liveRecord = getLocalUserById(verified.id);
-  const effectiveUser = liveRecord || verified;
+  if (!liveRecord) return null;
 
   return {
-    ...effectiveUser,
+    ...liveRecord,
     mode: 'local',
   };
 }

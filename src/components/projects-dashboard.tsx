@@ -19,7 +19,6 @@ import {
   Download,
   Search,
   ExternalLink,
-  Info,
   Sparkles,
 } from 'lucide-react';
 import {
@@ -71,9 +70,6 @@ interface Project {
 
 interface ProjectsDashboardProps {
   initialProjects: Project[];
-  isTemporaryAccount?: boolean;
-  userEmail?: string;
-  userName?: string;
   planName?: string;
   quotaLimit?: number;
   openCreateOnMount?: boolean;
@@ -107,8 +103,6 @@ function getDomainIcon(domain: string) {
 
 export function ProjectsDashboard({
   initialProjects,
-  isTemporaryAccount = false,
-  userEmail,
   planName = 'Gratis / Starter',
   quotaLimit = 2,
   openCreateOnMount = false,
@@ -221,17 +215,6 @@ export function ProjectsDashboard({
 
   return (
     <div className="mx-auto w-full max-w-6xl px-6 py-8 sm:py-12">
-      {isTemporaryAccount && (
-        <div className="mb-6 flex items-start gap-3 rounded-none border-2 border-deep_space_blue border-l-4 border-l-brick_red bg-steel_blue-900/50 px-4 py-3 text-xs text-deep_space_blue">
-          <Info className="h-4 w-4 text-deep_space_blue shrink-0 mt-0.5" />
-          <p className="leading-[1.6]">
-            Anda masuk menggunakan <strong>Akun Sementara</strong>{' '}
-            {userEmail ? <code className="font-mono font-bold text-deep_space_blue">({userEmail})</code> : null}.
-            Gunakan tombol <strong>Simpan Akun</strong> di bilah atas kapan saja untuk mengubahnya menjadi akun permanen tanpa kehilangan proyek Anda.
-          </p>
-        </div>
-      )}
-
       {/* Quota Bar */}
       <div className="mb-8 flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-none border-2 border-deep_space_blue bg-papaya_whip-700 px-4 py-3">
         <div className="flex flex-wrap items-center gap-3 text-xs">

@@ -60,7 +60,7 @@ export default async function Home() {
         <div className="mt-16 sm:mt-20 rounded-none border-2 border-deep_space_blue border-t-4 border-t-brick_red bg-papaya_whip-900">
           <div className="bg-deep_space_blue px-6 py-3 flex items-center justify-between gap-4 text-papaya_whip-900 border-b-2 border-deep_space_blue">
             <span className="font-mono text-xs uppercase tracking-[0.06em] text-steel_blue-800 truncate">
-              Workspace · Aplikasi Kasir Kopi
+              Pratinjau Editor · Dokumen PRD
             </span>
             <span className="text-[11px] font-bold uppercase tracking-[0.12em] text-papaya_whip-400">
               Status: Tersimpan otomatis
@@ -130,7 +130,7 @@ export default async function Home() {
                 href="/projects"
                 className="rounded-none border-2 border-deep_space_blue bg-deep_space_blue px-5 py-2.5 text-xs font-bold uppercase tracking-[0.06em] text-papaya_whip-900 hover:border-brick_red hover:bg-brick_red active:border-molten_lava active:bg-molten_lava transition-colors text-center"
               >
-                Buka Contoh Workspace →
+                Mulai Buat PRD →
               </Link>
             </div>
           </div>

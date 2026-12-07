@@ -17,6 +17,9 @@ export interface GenerationInput {
 }
 
 const COST_PER_1K_TOKENS: Record<string, { input: number; output: number }> = {
+  'gemini-4-hydrogen': { input: 0.00015, output: 0.0006 },
+  'gemini-3.5-flash-lite': { input: 0.0001, output: 0.0004 },
+  'gemini-3.1-flash-lite': { input: 0.0001, output: 0.0004 },
   'gemini-2.5-flash': { input: 0.00015, output: 0.0006 },
   'gemini-2.5-pro': { input: 0.00125, output: 0.005 },
   'claude-3-7-sonnet-20250219': { input: 0.003, output: 0.015 },

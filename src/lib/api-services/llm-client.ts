@@ -1,6 +1,6 @@
 import { createAnthropic } from '@ai-sdk/anthropic';
 import { createOpenAI } from '@ai-sdk/openai';
-import { createGoogleGenerativeAI } from '@ai-sdk/google';
+import { GoogleGenAI } from '@google/genai';
 import { generateText, type LanguageModel } from 'ai';
 
 export type LLMProvider = 'anthropic' | 'openai' | 'google';
@@ -22,20 +22,45 @@ export interface LLMGenerationResult {
 }
 
 const DEFAULT_MODEL_BY_PROVIDER: Record<LLMProvider, string> = {
-  google: 'gemini-2.5-flash',
+  google: 'gemini-4-hydrogen',
   anthropic: 'claude-3-7-sonnet-20250219',
   openai: 'gpt-4o-mini',
 };
 
+const DEPRECATED_GOOGLE_MODELS = new Set([
+  'gemini-1.5-flash',
+  'gemini-1.5-pro',
+  'gemini-pro',
+  'gemini-2.0-flash',
+  'gemini-2.0-pro',
+  'gemini-2.0-flash-thinking',
+  'gemini-2.5-flash',
+]);
+
+function getGoogleApiKey(): string {
+  const key = process.env.GEMINI_API_KEY || process.env.GOOGLE_GENERATIVE_AI_API_KEY || '';
+  if (!key.trim() || key === 'MY_GEMINI_API_KEY') {
+    return '';
+  }
+  return key.trim();
+}
+
 function hasProviderKey(provider: LLMProvider): boolean {
   if (provider === 'google') {
-    const key = process.env.GOOGLE_GENERATIVE_AI_API_KEY || process.env.GEMINI_API_KEY || '';
-    return Boolean(key.trim() && key !== 'MY_GEMINI_API_KEY');
+    return Boolean(getGoogleApiKey());
   }
   if (provider === 'anthropic') {
     return Boolean(process.env.ANTHROPIC_API_KEY?.trim());
   }
   return Boolean(process.env.OPENAI_API_KEY?.trim());
+}
+
+function normalizeGoogleModel(model: string): string {
+  const trimmed = model.trim();
+  if (!trimmed || DEPRECATED_GOOGLE_MODELS.has(trimmed)) {
+    return DEFAULT_MODEL_BY_PROVIDER.google;
+  }
+  return trimmed;
 }
 
 export function resolveActiveProviderConfig(preferred?: Partial<LLMConfig>): LLMConfig | null {
@@ -56,11 +81,12 @@ export function resolveActiveProviderConfig(preferred?: Partial<LLMConfig>): LLM
     seen.add(candidate);
     if (hasProviderKey(candidate)) {
       const envModel = process.env.DEFAULT_LLM_MODEL?.trim();
-      const useCustomModel =
-        candidate === preferredProvider && (preferred?.model || envModel);
+      const chosenModel =
+        (candidate === preferredProvider && (preferred?.model || envModel)) ||
+        DEFAULT_MODEL_BY_PROVIDER[candidate];
       return {
         provider: candidate,
-        model: useCustomModel || DEFAULT_MODEL_BY_PROVIDER[candidate],
+        model: candidate === 'google' ? normalizeGoogleModel(chosenModel) : chosenModel,
         temperature: preferred?.temperature ?? 0.3,
         maxTokens: preferred?.maxTokens ?? 4096,
       };
@@ -75,7 +101,7 @@ export function estimateTokenCount(text: string): number {
   return Math.max(1, Math.ceil(text.length / 4));
 }
 
-function buildModelInstance(provider: LLMProvider, model: string): LanguageModel {
+function buildVercelModelInstance(provider: 'anthropic' | 'openai', model: string): LanguageModel {
   if (provider === 'anthropic') {
     const anthropic = createAnthropic({
       apiKey: process.env.ANTHROPIC_API_KEY,
@@ -84,18 +110,26 @@ function buildModelInstance(provider: LLMProvider, model: string): LanguageModel
     return anthropic(model);
   }
 
-  if (provider === 'openai') {
-    const openai = createOpenAI({
-      apiKey: process.env.OPENAI_API_KEY,
-      baseURL: process.env.OPENAI_BASE_URL || undefined,
-    });
-    return openai(model);
-  }
-
-  const google = createGoogleGenerativeAI({
-    apiKey: process.env.GOOGLE_GENERATIVE_AI_API_KEY || process.env.GEMINI_API_KEY,
+  const openai = createOpenAI({
+    apiKey: process.env.OPENAI_API_KEY,
+    baseURL: process.env.OPENAI_BASE_URL || undefined,
   });
-  return google(model);
+  return openai(model);
+}
+
+function isRetryableStatusError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  return (
+    msg.includes('503') ||
+    msg.includes('UNAVAILABLE') ||
+    msg.includes('high demand') ||
+    msg.includes('ECONNRESET') ||
+    msg.includes('ETIMEDOUT')
+  );
+}
+
+async function sleep(ms: number): Promise<void> {
+  await new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 export class LLMClient {
@@ -130,7 +164,68 @@ export class LLMClient {
       throw new Error('API_KEY_MISSING:none');
     }
 
-    const modelInstance = buildModelInstance(resolved.provider, resolved.model);
+    if (resolved.provider === 'google') {
+      const apiKey = getGoogleApiKey();
+      const ai = new GoogleGenAI({
+        apiKey,
+        httpOptions: {
+          headers: {
+            'User-Agent': 'aistudio-build',
+          },
+        },
+      });
+
+      const isGemini4 = resolved.model.startsWith('gemini-4-');
+      let lastError: unknown;
+
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          const response = await ai.models.generateContent({
+            model: resolved.model,
+            contents: userMessage,
+            config: {
+              systemInstruction: systemPrompt,
+              ...(isGemini4 ? {} : { temperature: resolved.temperature }),
+            },
+          });
+
+          const fullText = response.text?.trim() || '';
+          if (!fullText) {
+            throw new Error('LLM_EMPTY_RESPONSE: Model Gemini mengembalikan respons kosong.');
+          }
+
+          const promptTokens = response.usageMetadata?.promptTokenCount;
+          const outputTokens = response.usageMetadata?.candidatesTokenCount;
+          const hasCounts =
+            typeof promptTokens === 'number' &&
+            promptTokens > 0 &&
+            typeof outputTokens === 'number' &&
+            outputTokens > 0;
+
+          return {
+            text: fullText,
+            provider: 'google',
+            model: resolved.model,
+            inputTokens: hasCounts
+              ? promptTokens
+              : estimateTokenCount(`${systemPrompt}\n${userMessage}`),
+            outputTokens: hasCounts ? outputTokens : estimateTokenCount(fullText),
+            usageSource: hasCounts ? 'provider' : 'estimated',
+          };
+        } catch (err: unknown) {
+          lastError = err;
+          if (attempt < 2 && isRetryableStatusError(err)) {
+            await sleep(400 * (attempt + 1));
+            continue;
+          }
+          throw err;
+        }
+      }
+
+      throw lastError instanceof Error ? lastError : new Error('Gemini API request failed');
+    }
+
+    const modelInstance = buildVercelModelInstance(resolved.provider, resolved.model);
     const result = await generateText({
       model: modelInstance,
       system: systemPrompt,

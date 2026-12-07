@@ -25,7 +25,6 @@ export default async function PricingPage() {
 
   let used = 0;
   if (!isSupabaseConfigured) {
-    previewStore.seedStarterProjectsForUser(user.id);
     used = previewStore.listProjects(user.id).length;
   } else {
     const supabase = await createClient();
@@ -40,7 +39,6 @@ export default async function PricingPage() {
   const quota = canCreateProjectForPlan({
     currentProjectCount: used,
     plan: user.plan,
-    isTemporary: user.isTemporary,
   });
 
   return (

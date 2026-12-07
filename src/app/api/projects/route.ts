@@ -25,7 +25,6 @@ export async function GET(request: NextRequest) {
     }
 
     if (!isSupabaseConfigured) {
-      previewStore.seedStarterProjectsForUser(user.id);
       return NextResponse.json(previewStore.listProjects(user.id));
     }
 
@@ -72,12 +71,10 @@ export async function POST(request: NextRequest) {
     }
 
     if (!isSupabaseConfigured) {
-      previewStore.seedStarterProjectsForUser(user.id);
       const existingCount = previewStore.listProjects(user.id).length;
       const quota = canCreateProjectForPlan({
         currentProjectCount: existingCount,
         plan: user.plan,
-        isTemporary: user.isTemporary,
       });
 
       if (!quota.allowed) {
@@ -106,7 +103,6 @@ export async function POST(request: NextRequest) {
     const quota = canCreateProjectForPlan({
       currentProjectCount: used,
       plan: user.plan,
-      isTemporary: user.isTemporary,
     });
 
     if (!quota.allowed) {

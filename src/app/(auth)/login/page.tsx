@@ -4,16 +4,13 @@ import { useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
+import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import {
   ArrowLeft,
-  Copy,
-  Check,
   Eye,
   EyeOff,
   FileText,
-  KeyRound,
-  Zap,
   GitBranch,
 } from 'lucide-react';
 import {
@@ -43,9 +40,6 @@ export default function LoginPage() {
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [tempLoading, setTempLoading] = useState(false);
-  const [tempCredentials, setTempCredentials] = useState<{ email: string; password: string } | null>(null);
-  const [copiedField, setCopiedField] = useState<'email' | 'password' | null>(null);
   const [error, setError] = useState('');
 
   // Forgot / Reset Password Modal
@@ -59,6 +53,7 @@ export default function LoginPage() {
   const [resetBusy, setResetBusy] = useState(false);
 
   const router = useRouter();
+  const queryClient = useQueryClient();
   const supabase = createClient();
 
   const navigateToWorkspace = async (redirectTarget: unknown) => {
@@ -74,7 +69,9 @@ export default function LoginPage() {
       return false;
     }
 
+    queryClient.clear();
     router.replace(safeTarget);
+    router.refresh();
     return true;
   };
 
@@ -109,61 +106,6 @@ export default function LoginPage() {
     } catch {
       setError('Gagal terhubung ke server autentikasi.');
       setLoading(false);
-    }
-  };
-
-  const handleTemporaryAccount = async (autoSignIn: boolean) => {
-    setTempLoading(true);
-    setError('');
-
-    try {
-      const res = await fetch('/api/auth/temp-account', {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Requested-With': 'XMLHttpRequest',
-        },
-        body: JSON.stringify({ autoSignIn }),
-      });
-
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        setError(data.error || 'Gagal membuat akun sementara.');
-        setTempLoading(false);
-        return;
-      }
-
-      if (data.temporaryCredentials) {
-        setTempCredentials(data.temporaryCredentials);
-        setEmail(data.temporaryCredentials.email);
-        setPassword(data.temporaryCredentials.password);
-      }
-
-      if (autoSignIn) {
-        toast.success(`Masuk sebagai akun sementara (${data.user?.email || 'Tamu'})`);
-        const ok = await navigateToWorkspace(data.redirectTo);
-        if (!ok) {
-          setTempLoading(false);
-        }
-        return;
-      }
-
-      toast.success('Akun sementara berhasil dibuat dan diisikan ke form.');
-    } catch {
-      setError('Gagal membuat akun sementara.');
-    } finally {
-      setTempLoading(false);
-    }
-  };
-
-  const handleCopy = async (value: string, field: 'email' | 'password') => {
-    try {
-      await navigator.clipboard.writeText(value);
-      setCopiedField(field);
-      setTimeout(() => setCopiedField(null), 1800);
-    } catch {
-      toast.error('Tidak dapat menyalin ke clipboard.');
     }
   };
 
@@ -272,80 +214,8 @@ export default function LoginPage() {
               Masuk ke Workspace
             </h1>
             <p className="text-sm text-steel_blue-200 mt-2 leading-[1.6]">
-              Masuk dengan akun Anda atau gunakan akun sementara untuk langsung membuka editor PRD.
+              Masuk dengan akun Anda untuk membuat dan mengelola dokumen PRD proyek.
             </p>
-          </div>
-
-          {/* Temporary Account Quick Access Card */}
-          <div className="mb-6 rounded-none border-2 border-deep_space_blue border-l-4 border-l-brick_red bg-papaya_whip-900 p-4 space-y-3">
-            <div className="flex items-start gap-2.5">
-              <KeyRound className="h-4 w-4 text-brick_red shrink-0 mt-0.5" />
-              <div>
-                <p className="text-[11px] font-bold uppercase tracking-[0.12em] text-brick_red">
-                  Akun Sementara Workspace
-                </p>
-                <p className="text-xs text-steel_blue-200 mt-1 leading-[1.6]">
-                  Ingin langsung mencoba? Buat akun sementara berisi proyek contoh dan dapat ditingkatkan kapan saja.
-                </p>
-              </div>
-            </div>
-
-            {tempCredentials && (
-              <div className="border-2 border-steel_blue-700 bg-papaya_whip-700 p-3 space-y-2 text-xs">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-bold uppercase tracking-[0.06em] text-steel_blue-200">Email:</span>
-                  <div className="flex items-center gap-1.5 min-w-0">
-                    <code className="font-mono font-bold text-deep_space_blue truncate">
-                      {tempCredentials.email}
-                    </code>
-                    <button
-                      type="button"
-                      onClick={() => handleCopy(tempCredentials.email, 'email')}
-                      className="p-1 border border-steel_blue-700 bg-papaya_whip-900 text-deep_space_blue hover:border-deep_space_blue cursor-pointer"
-                      aria-label="Salin email sementara"
-                    >
-                      {copiedField === 'email' ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
-                    </button>
-                  </div>
-                </div>
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-bold uppercase tracking-[0.06em] text-steel_blue-200">Sandi:</span>
-                  <div className="flex items-center gap-1.5 min-w-0">
-                    <code className="font-mono font-bold text-deep_space_blue truncate">
-                      {tempCredentials.password}
-                    </code>
-                    <button
-                      type="button"
-                      onClick={() => handleCopy(tempCredentials.password, 'password')}
-                      className="p-1 border border-steel_blue-700 bg-papaya_whip-900 text-deep_space_blue hover:border-deep_space_blue cursor-pointer"
-                      aria-label="Salin kata sandi sementara"
-                    >
-                      {copiedField === 'password' ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
-                    </button>
-                  </div>
-                </div>
-              </div>
-            )}
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              <button
-                type="button"
-                disabled={tempLoading || loading}
-                onClick={() => handleTemporaryAccount(true)}
-                className="inline-flex items-center justify-center gap-1.5 rounded-none border-2 border-deep_space_blue bg-deep_space_blue px-3 py-2 text-[11px] font-bold uppercase tracking-[0.06em] text-papaya_whip-900 hover:border-brick_red hover:bg-brick_red active:border-molten_lava active:bg-molten_lava disabled:opacity-35 transition-colors cursor-pointer"
-              >
-                <Zap className="h-3.5 w-3.5" />
-                {tempLoading ? 'Menyiapkan...' : 'Masuk Instan'}
-              </button>
-              <button
-                type="button"
-                disabled={tempLoading || loading}
-                onClick={() => handleTemporaryAccount(false)}
-                className="inline-flex items-center justify-center gap-1.5 rounded-none border-2 border-deep_space_blue bg-transparent px-3 py-2 text-[11px] font-bold uppercase tracking-[0.06em] text-deep_space_blue hover:bg-deep_space_blue hover:text-papaya_whip-900 disabled:opacity-35 transition-colors cursor-pointer"
-              >
-                Buat Kredensial
-              </button>
-            </div>
           </div>
 
           {hasSupabaseEnv ? (
@@ -445,7 +315,7 @@ export default function LoginPage() {
 
             <button
               type="submit"
-              disabled={loading || tempLoading}
+              disabled={loading}
               className="w-full rounded-none border-2 border-deep_space_blue bg-deep_space_blue px-6 py-2.5 text-sm font-bold uppercase tracking-[0.06em] text-papaya_whip-900 hover:border-brick_red hover:bg-brick_red active:border-molten_lava active:bg-molten_lava disabled:opacity-35 disabled:cursor-not-allowed transition-colors cursor-pointer"
             >
               {loading ? 'Memverifikasi...' : 'Masuk ke Penyusun PRD'}

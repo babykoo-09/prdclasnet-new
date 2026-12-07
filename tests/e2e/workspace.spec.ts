@@ -1,14 +1,24 @@
 import { expect, test } from '@playwright/test';
 
 test.describe('Clasnet PRD Workspace E2E', () => {
-  test('user can enter via temporary account, edit section, run AI & critique, and open export/metadata controls', async ({
+  test('user can register, create a project directly, edit section, run AI & critique, and open export/metadata controls', async ({
     page,
   }) => {
-    await page.goto('/login');
+    const email = `e2e-${Date.now()}@example.com`;
+    await page.goto('/register');
 
-    const instantBtn = page.getByRole('button', { name: /Masuk Workspace Dengan Akun Sementara/i });
-    await expect(instantBtn).toBeVisible();
-    await instantBtn.click();
+    await page.locator('#register-name').fill('Pengguna E2E');
+    await page.locator('#register-email').fill(email);
+    await page.locator('#register-password').fill('rahasia123');
+    await page.locator('#register-confirm-password').fill('rahasia123');
+    await page.getByRole('button', { name: /Buat Akun/i }).click();
+
+    await page.waitForURL(/\/projects/, { timeout: 20000 });
+    await expect(page.getByText(/Buat Proyek PRD Baru/i)).toBeVisible({ timeout: 10000 });
+
+    await page.locator('#name').fill('Aplikasi Pelayanan E2E');
+    await page.locator('#description').fill('Pengujian alur registrasi hingga pembuatan PRD.');
+    await page.getByRole('button', { name: /^Buat Proyek$/i }).click();
 
     await page.waitForURL(/\/projects\/.+/, { timeout: 20000 });
     await expect(page.getByText(/Daftar Isi/i)).toBeVisible();

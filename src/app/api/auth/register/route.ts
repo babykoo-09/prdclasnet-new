@@ -7,7 +7,6 @@ import {
   registerLocalUser,
   verifyMutationOrigin,
 } from '@/lib/auth/local-auth';
-import { previewStore } from '@/lib/supabase/preview-store';
 
 const RegisterSchema = z.object({
   name: z.string().trim().max(120).optional(),
@@ -66,16 +65,12 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    previewStore.seedStarterProjectsForUser(result.user.id);
-    const projects = previewStore.listProjects(result.user.id);
-    const redirectTo = projects.length > 0 ? `/projects/${projects[0].id}` : '/projects';
-
     const response = NextResponse.json(
       {
         user: result.user,
         requiresVerification: false,
-        redirectTo,
-        message: 'Akun berhasil dibuat. Mengarahkan ke workspace...',
+        redirectTo: '/projects',
+        message: 'Akun berhasil dibuat. Silakan buat proyek PRD pertama Anda.',
       },
       { status: 201 }
     );

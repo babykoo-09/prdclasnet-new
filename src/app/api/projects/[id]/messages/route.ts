@@ -16,7 +16,6 @@ export async function GET(
 
     const { id } = await params;
     if (!isSupabaseConfigured) {
-      previewStore.seedStarterProjectsForUser(user.id);
       const messages = previewStore.listMessages(id, user.id);
       if (messages === null) {
         return NextResponse.json({ error: 'Project not found' }, { status: 404 });

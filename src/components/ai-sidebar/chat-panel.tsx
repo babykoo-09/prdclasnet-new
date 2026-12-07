@@ -4,6 +4,7 @@ import { useState, useRef, useEffect } from 'react';
 import { useEditorStore } from '@/lib/stores/editor-store';
 import { useOrchestrator } from '@/lib/queries/useOrchestrator';
 import { useMessages } from '@/lib/queries/useMessages';
+import { useProject } from '@/lib/queries/useProject';
 import type { MessageRecord, OrchestratorPayload } from '@/lib/api';
 import { QuestionForm } from './question-form';
 import { OutlineViewer } from './outline-viewer';
@@ -27,6 +28,7 @@ export function ChatPanel({ projectId }: ChatPanelProps) {
   const [sidebarTab, setSidebarTab] = useState<'chat' | 'critique'>('chat');
   const { sendMessage, isLoading } = useOrchestrator(projectId);
   const { data: messages = [], isLoading: isLoadingMessages } = useMessages(projectId);
+  const { data: project } = useProject(projectId);
   const { isAiGenerating, streamingContent, streamingPayload, currentAction } = useEditorStore();
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -67,10 +69,16 @@ export function ChatPanel({ projectId }: ChatPanelProps) {
   };
 
   const handleGenerateNext = async (currentSection: string) => {
-    const nextSec = parseInt(currentSection, 10) + 1;
+    let nextSec = parseInt(currentSection, 10) + 1;
+    if (Number.isNaN(nextSec)) return;
+    if (nextSec === 6 && project && !project.has_ai_features) {
+      nextSec = 7;
+    }
+    if (nextSec > 11) return;
+
     await sendMessage({
       projectId,
-      userMessage: `Bab ${currentSection} sudah selesai, lanjut susun bab berikutnya.`,
+      userMessage: `Susun draf Bab ${nextSec} secara lengkap sesuai standar PRD profesional berdasarkan konteks produk dan konsisten dengan bab-bab sebelumnya.`,
       action: 'GENERATE_SECTION',
       sectionNumber: nextSec.toString(),
     });

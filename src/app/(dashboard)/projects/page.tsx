@@ -23,7 +23,6 @@ export default async function ProjectsPage({
   const openCreateModal = resolvedSearchParams?.new === '1';
 
   if (user.mode === 'local') {
-    previewStore.seedStarterProjectsForUser(user.id);
     const localProjects = previewStore.listProjects(user.id);
 
     if (!showProjectList && localProjects.length > 0) {
@@ -33,18 +32,14 @@ export default async function ProjectsPage({
     const quota = canCreateProjectForPlan({
       currentProjectCount: localProjects.length,
       plan: user.plan,
-      isTemporary: user.isTemporary,
     });
 
     return (
       <ProjectsDashboard
         initialProjects={localProjects}
-        isTemporaryAccount={user.isTemporary}
-        userEmail={user.email}
-        userName={user.name}
         planName={PLAN_CATALOG[user.plan].name}
         quotaLimit={quota.limit}
-        openCreateOnMount={openCreateModal}
+        openCreateOnMount={openCreateModal || localProjects.length === 0}
       />
     );
   }
@@ -74,18 +69,14 @@ export default async function ProjectsPage({
   const quota = canCreateProjectForPlan({
     currentProjectCount: projectList.length,
     plan: user.plan,
-    isTemporary: user.isTemporary,
   });
 
   return (
     <ProjectsDashboard
       initialProjects={projectList}
-      isTemporaryAccount={user.isTemporary}
-      userEmail={user.email}
-      userName={user.name}
       planName={PLAN_CATALOG[user.plan].name}
       quotaLimit={quota.limit}
-      openCreateOnMount={openCreateModal}
+      openCreateOnMount={openCreateModal || projectList.length === 0}
     />
   );
 }

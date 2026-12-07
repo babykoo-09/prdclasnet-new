@@ -4,7 +4,6 @@ import path from 'path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   PLAN_CATALOG,
-  TEMP_ACCOUNT_MAX_PROJECTS,
   canCreateProjectForPlan,
   normalizePlanTier,
 } from '@/lib/billing/plans';
@@ -32,13 +31,13 @@ describe('Billing Plans & Quota Helpers', () => {
     expect(normalizePlanTier(null)).toBe('free');
   });
 
-  it('enforces project quotas across plans and temporary accounts', () => {
+  it('enforces project quotas across plans', () => {
     expect(PLAN_CATALOG.lite.maxProjects).toBe(3);
     expect(PLAN_CATALOG.standard.maxProjects).toBe(12);
     expect(PLAN_CATALOG.corporate.maxProjects).toBe(100);
 
     expect(
-      canCreateProjectForPlan({ currentProjectCount: 1, plan: 'free', isTemporary: false })
+      canCreateProjectForPlan({ currentProjectCount: 1, plan: 'free' })
     ).toEqual({
       allowed: true,
       limit: 2,
@@ -47,17 +46,8 @@ describe('Billing Plans & Quota Helpers', () => {
     });
 
     expect(
-      canCreateProjectForPlan({ currentProjectCount: 2, plan: 'free', isTemporary: false }).allowed
+      canCreateProjectForPlan({ currentProjectCount: 2, plan: 'free' }).allowed
     ).toBe(false);
-
-    expect(
-      canCreateProjectForPlan({ currentProjectCount: 2, plan: 'free', isTemporary: true })
-    ).toEqual({
-      allowed: true,
-      limit: TEMP_ACCOUNT_MAX_PROJECTS,
-      remaining: 1,
-      plan: 'free',
-    });
 
     expect(
       canCreateProjectForPlan({ currentProjectCount: 11, plan: 'standard' }).allowed

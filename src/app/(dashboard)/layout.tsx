@@ -57,7 +57,6 @@ export default async function DashboardLayout({
             id: user.id,
             email: user.email,
             name: user.name,
-            isTemporary: user.isTemporary,
             plan: user.plan,
             mode: user.mode,
           }}

@@ -12,6 +12,12 @@ import { POST as tempAccountHandler } from '@/app/api/auth/temp-account/route';
 import { POST as upgradeAccountHandler } from '@/app/api/auth/upgrade-account/route';
 import { GET as listProjectsHandler, POST as createProjectHandler } from '@/app/api/projects/route';
 import {
+  GET as getProjectHandler,
+  PATCH as updateProjectHandler,
+  DELETE as deleteProjectHandler,
+} from '@/app/api/projects/[id]/route';
+import { GET as listSectionsHandler } from '@/app/api/projects/[id]/sections/route';
+import {
   GET as getSectionHandler,
   PATCH as updateSectionHandler,
 } from '@/app/api/projects/[id]/sections/[section]/route';
@@ -19,6 +25,7 @@ import {
   GET as listVersionsHandler,
   POST as restoreVersionHandler,
 } from '@/app/api/projects/[id]/sections/[section]/versions/route';
+import { GET as listMessagesHandler } from '@/app/api/projects/[id]/messages/route';
 import { POST as orchestrateHandler } from '@/app/api/orchestrate/route';
 import {
   GET as listCritiquesHandler,
@@ -61,6 +68,7 @@ describe('Clasnet PRD End-to-End API Integration Flows (Local Persistent Mode)',
     process.env.PAYMENT_WEBHOOK_SECRET = 'integration_webhook_secret_key_999';
     delete process.env.NEXT_PUBLIC_SUPABASE_URL;
     delete process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    delete process.env.GEMINI_API_KEY;
     delete process.env.GOOGLE_GENERATIVE_AI_API_KEY;
     delete process.env.ANTHROPIC_API_KEY;
     delete process.env.OPENAI_API_KEY;
@@ -76,7 +84,7 @@ describe('Clasnet PRD End-to-End API Integration Flows (Local Persistent Mode)',
     }
   });
 
-  it('registers, logs in, redirects to workspace /projects/[id], orchestrates AI, critiques & auto-fixes, and restores versions', async () => {
+  it('registers clean without demo workspace, creates project, orchestrates AI, critiques & auto-fixes, and restores versions', async () => {
     // 1. Register user (including AI Studio HTTPS proxy headers check)
     const regRes = await registerHandler(
       makeJsonRequest(
@@ -99,11 +107,36 @@ describe('Clasnet PRD End-to-End API Integration Flows (Local Persistent Mode)',
       user: { id: string; email: string };
       redirectTo: string;
     };
-    expect(regJson.redirectTo).toMatch(/^\/projects\/.+/);
+    expect(regJson.redirectTo).toBe('/projects');
     const sessionCookie = regRes.cookies.get(SESSION_COOKIE_NAME)?.value;
     expect(sessionCookie).toBeTruthy();
 
-    // 2. Login again and verify redirectTo goes straight to PRD composer workspace
+    // New user starts with 0 projects (no demo workspace)
+    const initialListRes = await listProjectsHandler(
+      makeJsonRequest('http://localhost:3000/api/projects', 'GET', undefined, sessionCookie)
+    );
+    expect(initialListRes.status).toBe(200);
+    expect(await initialListRes.json()).toEqual([]);
+
+    // 2. Create first real project
+    const createRes = await createProjectHandler(
+      makeJsonRequest(
+        'http://localhost:3000/api/projects',
+        'POST',
+        {
+          name: 'Aplikasi Logistik Armada',
+          description: 'Pelacakan pengiriman barang dan manajemen rute kurir.',
+          domain: 'web_saas',
+          has_ai_features: true,
+        },
+        sessionCookie
+      )
+    );
+    expect(createRes.status).toBe(201);
+    const createdProj = (await createRes.json()) as { id: string };
+    const projectId = createdProj.id;
+
+    // Login again and verify redirectTo goes straight to own PRD composer workspace
     const loginRes = await loginHandler(
       makeJsonRequest('http://localhost:3000/api/auth/login', 'POST', {
         email: 'andi@clasnet.id',
@@ -112,10 +145,7 @@ describe('Clasnet PRD End-to-End API Integration Flows (Local Persistent Mode)',
     );
     expect(loginRes.status).toBe(200);
     const loginJson = (await loginRes.json()) as { redirectTo: string };
-    expect(loginJson.redirectTo).toMatch(/^\/projects\/.+/);
-
-    // Extract starter project ID
-    const projectId = regJson.redirectTo.replace('/projects/', '');
+    expect(loginJson.redirectTo).toBe(`/projects/${projectId}`);
 
     // 3. Edit Section 1 -> Version 1, then Edit again -> Version 2, then Restore Version 1
     const patch1 = await updateSectionHandler(
@@ -256,8 +286,8 @@ describe('Clasnet PRD End-to-End API Integration Flows (Local Persistent Mode)',
     expect(fixJson.updatedSections.length).toBe(1);
   });
 
-  it('enforces plan quota limits and unlocks quota after signed billing webhook + supports temp account upgrade', async () => {
-    // 1. Register user (starts with 1 seeded project, Free max = 2)
+  it('enforces plan quota limits, unlocks quota after signed billing webhook, and disables temporary account endpoints', async () => {
+    // 1. Register user (starts with 0 projects, Free max = 2)
     const regRes = await registerHandler(
       makeJsonRequest('http://localhost:3000/api/auth/register', 'POST', {
         name: 'Budi',
@@ -267,7 +297,17 @@ describe('Clasnet PRD End-to-End API Integration Flows (Local Persistent Mode)',
     );
     const cookie = regRes.cookies.get(SESSION_COOKIE_NAME)!.value;
 
-    // 2. Create 2nd project (allowed)
+    // 2. Create 1st & 2nd project (allowed under Free max = 2)
+    const p1 = await createProjectHandler(
+      makeJsonRequest(
+        'http://localhost:3000/api/projects',
+        'POST',
+        { name: 'Proyek Pertama', domain: 'web_saas', has_ai_features: false },
+        cookie
+      )
+    );
+    expect(p1.status).toBe(201);
+
     const p2 = await createProjectHandler(
       makeJsonRequest(
         'http://localhost:3000/api/projects',
@@ -333,32 +373,268 @@ describe('Clasnet PRD End-to-End API Integration Flows (Local Persistent Mode)',
     );
     expect(p3Allowed.status).toBe(201);
 
-    // 6. Temporary account creation + upgrade preserves projects
+    // 6. Temporary account endpoints are disabled cleanly (410 Gone)
     const tmpRes = await tempAccountHandler(
-      makeJsonRequest('http://localhost:3000/api/auth/temp-account', 'POST', {
-        autoSignIn: true,
-      })
+      makeJsonRequest('http://localhost:3000/api/auth/temp-account', 'POST', {})
     );
-    expect(tmpRes.status).toBe(201);
-    const tmpCookie = tmpRes.cookies.get(SESSION_COOKIE_NAME)!.value;
+    expect(tmpRes.status).toBe(410);
 
     const upgRes = await upgradeAccountHandler(
+      makeJsonRequest('http://localhost:3000/api/auth/upgrade-account', 'POST', {}, cookie)
+    );
+    expect(upgRes.status).toBe(410);
+  });
+
+  it('strictly prevents newly registered or logged-in users from seeing or mutating another user PRD projects', async () => {
+    // User A registers and creates a confidential PRD
+    const regA = await registerHandler(
+      makeJsonRequest('http://localhost:3000/api/auth/register', 'POST', {
+        name: 'Pengguna A',
+        email: 'usera@perusahaan.id',
+        password: 'password123',
+      })
+    );
+    const cookieA = regA.cookies.get(SESSION_COOKIE_NAME)!.value;
+
+    const projARes = await createProjectHandler(
       makeJsonRequest(
-        'http://localhost:3000/api/auth/upgrade-account',
+        'http://localhost:3000/api/projects',
         'POST',
         {
-          name: 'Tamu Terdaftar',
-          email: 'tamu-upgrade@clasnet.id',
-          password: 'password123',
+          name: 'PRD Internal Rahasia A',
+          description: 'Dokumen eksklusif pengguna A',
+          domain: 'fintech',
+          has_ai_features: true,
         },
-        tmpCookie
+        cookieA
       )
     );
-    expect(upgRes.status).toBe(200);
-    const listRes = await listProjectsHandler(
-      makeJsonRequest('http://localhost:3000/api/projects', 'GET', undefined, tmpCookie)
+    expect(projARes.status).toBe(201);
+    const projA = (await projARes.json()) as { id: string };
+
+    await updateSectionHandler(
+      makeJsonRequest(
+        `http://localhost:3000/api/projects/${projA.id}/sections/1`,
+        'PATCH',
+        { content_markdown: '<h1>Rahasia A</h1>', source: 'manual' },
+        cookieA
+      ),
+      { params: Promise.resolve({ id: projA.id, section: '1' }) }
     );
-    const listJson = (await listRes.json()) as Array<{ id: string }>;
-    expect(listJson.length).toBeGreaterThanOrEqual(1);
+
+    const critiqueARes = await runCritiqueHandler(
+      makeJsonRequest(
+        `http://localhost:3000/api/prd/${projA.id}/critique`,
+        'POST',
+        {},
+        cookieA
+      ),
+      { params: Promise.resolve({ id: projA.id }) }
+    );
+    const critiqueA = (await critiqueARes.json()) as { id: string; issues: Array<{ id: string }> };
+
+    // User B registers and logs in
+    const regB = await registerHandler(
+      makeJsonRequest('http://localhost:3000/api/auth/register', 'POST', {
+        name: 'Pengguna B',
+        email: 'userb@kompetitor.id',
+        password: 'password123',
+      })
+    );
+    expect(regB.status).toBe(201);
+    const cookieB = regB.cookies.get(SESSION_COOKIE_NAME)!.value;
+
+    // 1. User B project list is completely empty (cannot see User A's project or demo projects)
+    const listBRes = await listProjectsHandler(
+      makeJsonRequest('http://localhost:3000/api/projects', 'GET', undefined, cookieB)
+    );
+    expect(listBRes.status).toBe(200);
+    expect(await listBRes.json()).toEqual([]);
+
+    // 2. Every single direct access / mutation attempt by User B against User A's project fails with 404
+    const getProjB = await getProjectHandler(
+      makeJsonRequest(`http://localhost:3000/api/projects/${projA.id}`, 'GET', undefined, cookieB),
+      { params: Promise.resolve({ id: projA.id }) }
+    );
+    expect(getProjB.status).toBe(404);
+
+    const patchProjB = await updateProjectHandler(
+      makeJsonRequest(
+        `http://localhost:3000/api/projects/${projA.id}`,
+        'PATCH',
+        { name: 'Dibajak B' },
+        cookieB
+      ),
+      { params: Promise.resolve({ id: projA.id }) }
+    );
+    expect(patchProjB.status).toBe(404);
+
+    const delProjB = await deleteProjectHandler(
+      makeJsonRequest(`http://localhost:3000/api/projects/${projA.id}`, 'DELETE', undefined, cookieB),
+      { params: Promise.resolve({ id: projA.id }) }
+    );
+    expect(delProjB.status).toBe(404);
+
+    const listSecB = await listSectionsHandler(
+      makeJsonRequest(
+        `http://localhost:3000/api/projects/${projA.id}/sections`,
+        'GET',
+        undefined,
+        cookieB
+      ),
+      { params: Promise.resolve({ id: projA.id }) }
+    );
+    expect(listSecB.status).toBe(404);
+
+    const getSecB = await getSectionHandler(
+      makeJsonRequest(
+        `http://localhost:3000/api/projects/${projA.id}/sections/1`,
+        'GET',
+        undefined,
+        cookieB
+      ),
+      { params: Promise.resolve({ id: projA.id, section: '1' }) }
+    );
+    expect(getSecB.status).toBe(404);
+
+    const patchSecB = await updateSectionHandler(
+      makeJsonRequest(
+        `http://localhost:3000/api/projects/${projA.id}/sections/1`,
+        'PATCH',
+        { content_markdown: '<p>Timpa A</p>' },
+        cookieB
+      ),
+      { params: Promise.resolve({ id: projA.id, section: '1' }) }
+    );
+    expect(patchSecB.status).toBe(404);
+
+    const listVerB = await listVersionsHandler(
+      makeJsonRequest(
+        `http://localhost:3000/api/projects/${projA.id}/sections/1/versions`,
+        'GET',
+        undefined,
+        cookieB
+      ),
+      { params: Promise.resolve({ id: projA.id, section: '1' }) }
+    );
+    expect(listVerB.status).toBe(404);
+
+    const listMsgB = await listMessagesHandler(
+      makeJsonRequest(
+        `http://localhost:3000/api/projects/${projA.id}/messages`,
+        'GET',
+        undefined,
+        cookieB
+      ),
+      { params: Promise.resolve({ id: projA.id }) }
+    );
+    expect(listMsgB.status).toBe(404);
+
+    const orchB = await orchestrateHandler(
+      makeJsonRequest(
+        'http://localhost:3000/api/orchestrate',
+        'POST',
+        { projectId: projA.id, userMessage: 'Ambil isi PRD A', action: 'GENERATE_SECTION' },
+        cookieB
+      )
+    );
+    expect(orchB.status).toBe(404);
+
+    const listCritB = await listCritiquesHandler(
+      makeJsonRequest(`http://localhost:3000/api/prd/${projA.id}/critique`, 'GET', undefined, cookieB),
+      { params: Promise.resolve({ id: projA.id }) }
+    );
+    expect(listCritB.status).toBe(404);
+
+    const applyFixB = await applyFixHandler(
+      makeJsonRequest(
+        `http://localhost:3000/api/critique/${critiqueA.id}/apply-fix`,
+        'POST',
+        { issueId: critiqueA.issues[0].id },
+        cookieB
+      ),
+      { params: Promise.resolve({ id: critiqueA.id }) }
+    );
+    expect(applyFixB.status).toBe(404);
+
+    // 3. Verify User A's project & section remain intact
+    const verifyA = await getSectionHandler(
+      makeJsonRequest(
+        `http://localhost:3000/api/projects/${projA.id}/sections/1`,
+        'GET',
+        undefined,
+        cookieA
+      ),
+      { params: Promise.resolve({ id: projA.id, section: '1' }) }
+    );
+    expect(verifyA.status).toBe(200);
+    const verifyAJson = (await verifyA.json()) as { content_markdown: string };
+    expect(verifyAJson.content_markdown).toContain('Rahasia A');
+  });
+
+  it('generates complete 11-chapter PRD content without stubs, meta-leaks, or echoed navigation filler', async () => {
+    const regRes = await registerHandler(
+      makeJsonRequest('http://localhost:3000/api/auth/register', 'POST', {
+        name: 'Siti Aminah',
+        email: 'siti@desa.id',
+        password: 'password123',
+      })
+    );
+    const cookie = regRes.cookies.get(SESSION_COOKIE_NAME)!.value;
+
+    const projRes = await createProjectHandler(
+      makeJsonRequest(
+        'http://localhost:3000/api/projects',
+        'POST',
+        {
+          name: 'Aplikasi Pelayanan Desa',
+          description:
+            'Aplikasi mobile untuk pengajuan surat keterangan oleh warga desa secara online hingga pelacakan tanda tangan kepala desa.',
+          domain: 'mobile_app',
+          has_ai_features: true,
+        },
+        cookie
+      )
+    );
+    expect(projRes.status).toBe(201);
+    const project = (await projRes.json()) as { id: string };
+
+    for (let sec = 1; sec <= 11; sec++) {
+      const res = await orchestrateHandler(
+        makeJsonRequest(
+          'http://localhost:3000/api/orchestrate',
+          'POST',
+          {
+            projectId: project.id,
+            action: 'GENERATE_SECTION',
+            sectionNumber: String(sec),
+            userMessage:
+              sec === 1
+                ? 'Outline disetujui. Silakan buat bab pertama (Bab 1).'
+                : `Bab ${sec - 1} sudah selesai, lanjut susun bab berikutnya.`,
+          },
+          cookie
+        )
+      );
+      expect(res.status).toBe(200);
+      const data = (await res.json()) as {
+        payload: { section_number: string; content_markdown: string };
+      };
+      const md = data.payload.content_markdown;
+      expect(data.payload.section_number).toBe(String(sec));
+      expect(md.length).toBeGreaterThan(700);
+      expect(md).not.toContain('Ringkasan Kontekstual');
+      expect(md).not.toContain('Orkestrator Multi-Provider');
+      expect(md).not.toContain('sudah selesai, lanjut susun bab berikutnya');
+      if (sec === 4) {
+        expect(md).toContain('Given');
+        expect(md).toContain('When');
+        expect(md).toContain('Then');
+      }
+      if (sec === 6) {
+        expect(md).toContain('Aplikasi Pelayanan Desa');
+        expect(md).toContain('F1-Score');
+      }
+    }
   });
 });

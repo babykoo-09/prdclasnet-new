@@ -14,8 +14,7 @@ import {
   sectionLLM,
 } from './llm-client';
 import { ORCHESTRATOR_PROMPT } from '@/lib/prompts/orchestrator';
-import { SECTION_4_PROMPT } from '@/lib/prompts/sections/section-4';
-import { SECTION_6_PROMPT } from '@/lib/prompts/sections/section-6';
+import { getSectionSystemPrompt } from '@/lib/prompts/sections/all-sections';
 import type {
   OrchestrateInput,
   OrchestratorResponse,
@@ -88,11 +87,15 @@ export interface CritiqueRunOutput {
 export class OrchestrateService {
   async orchestrate(
     input: OrchestrateInput,
-    userId?: string
+    userId: string
   ): Promise<OrchestratorResponse> {
     const startTime = Date.now();
     let activeProvider = 'local-fallback';
     let activeModel = 'clasnet-prd-rule-engine-v1';
+
+    if (!userId) {
+      throw new Error('Unauthorized');
+    }
 
     try {
       const context = await buildProjectContext(input.projectId, userId);
@@ -287,9 +290,10 @@ Berikan maksimal 5 temuan paling berdampak dalam bahasa Indonesia.`;
       }
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : '';
-      if (!msg.startsWith('API_KEY_MISSING')) {
-        console.warn('[OrchestrateService] Critique LLM fallback triggered:', msg);
+      if (msg.startsWith('API_KEY_MISSING')) {
+        return this.buildDeterministicCritique(context, targetSectionNumber, critiqueUserPrompt);
       }
+      throw err;
     }
 
     return this.buildDeterministicCritique(context, targetSectionNumber, critiqueUserPrompt);
@@ -381,12 +385,13 @@ Berikan maksimal 5 temuan paling berdampak dalam bahasa Indonesia.`;
           recommendation:
             'Isi Bab 6 dengan spesifikasi model AI, evaluasi akurasi, batasan token/biaya, dan fallback deterministik.',
           suggestedContentHtml: `<h1>6. AI/ML Requirements</h1>
-<h2>Arsitektur Model &amp; Routing</h2>
-<p>${projectName} menggunakan orchestrator LLM terstruktur dengan fallback terukur apabila API key eksternal atau layanan model mengalami gangguan.</p>
+<h2>6.1 Tujuan &amp; Kapabilitas AI pada ${projectName}</h2>
+<p>Fitur AI pada ${projectName} difokuskan untuk mempercepat alur kerja pengguna secara terukur dengan mekanisme fallback deterministik.</p>
 <ul>
-  <li><strong>Target Latensi P95:</strong> &lt; 4 detik untuk generasi draf pendek.</li>
-  <li><strong>Guardrails:</strong> Validasi output JSON menggunakan skema Zod dan pembatasan konteks proyek.</li>
-  <li><strong>Pelacakan Biaya:</strong> Setiap pemanggilan mencatat input/output token serta estimasi biaya USD.</li>
+  <li><strong>Target Akurasi &amp; Kualitas:</strong> F1-Score &ge; 0.88 atau tingkat penerimaan hasil oleh pengguna &ge; 85%.</li>
+  <li><strong>Target Latensi P95:</strong> &le; 2.5 detik per permintaan inferensi.</li>
+  <li><strong>Human-in-the-Loop (HITL) &amp; Fallback:</strong> Hasil dengan skor kepercayaan &lt; 0.70 otomatis ditandai untuk tinjauan manual atau beralih ke validasi berbasis aturan.</li>
+  <li><strong>Privasi &amp; Guardrails:</strong> Data sensitif/PII disaring sebelum pemrosesan model serta seluruh keluaran divalidasi dengan skema ketat.</li>
 </ul>`,
           fixed: false,
           fixedAt: null,
@@ -511,14 +516,21 @@ Berikan maksimal 5 temuan paling berdampak dalam bahasa Indonesia.`;
     inputTokens: number;
     outputTokens: number;
   }> {
-    const userPrompt = `${formatContextForPrompt(context)}\n\n<user_message>\n${input.userMessage}\n</user_message>`;
+    const phaseDirective =
+      requestedAction === 'GENERATE_OUTLINE' || Boolean(input.answers)
+        ? 'WAJIB hasilkan action "GENERATE_OUTLINE" dengan daftar 10-11 bab dan sub-bab yang disesuaikan secara spesifik dengan produk di <project_info>.'
+        : 'Analisis konteks produk di <project_info>. Jika informasi alur inti atau pengguna masih samar, pilih ASK_CLARIFICATION (3-4 pertanyaan spesifik domain). Jika sudah jelas, langsung hasilkan GENERATE_OUTLINE.';
+
+    const userPrompt = `${formatContextForPrompt(context)}\n\n<user_message>\n${input.userMessage}\n</user_message>\n\n<phase_instruction>\n${phaseDirective}\n</phase_instruction>`;
     const llmRes = await orchestratorLLM.generateWithUsage(ORCHESTRATOR_PROMPT, userPrompt);
     const parsed = this.extractJSON(llmRes.text);
 
     const actualAction =
-      parsed.action === 'ASK_CLARIFICATION' || parsed.action === 'GENERATE_OUTLINE'
-        ? parsed.action
-        : requestedAction;
+      requestedAction === 'GENERATE_OUTLINE' || Boolean(input.answers)
+        ? 'GENERATE_OUTLINE'
+        : parsed.action === 'ASK_CLARIFICATION' || parsed.action === 'GENERATE_OUTLINE'
+          ? parsed.action
+          : requestedAction;
 
     if (actualAction === 'ASK_CLARIFICATION') {
       return {
@@ -539,7 +551,10 @@ Berikan maksimal 5 temuan paling berdampak dalam bahasa Indonesia.`;
       };
     }
 
-    const outline = parsed.payload?.outline || this.buildDefaultOutline(context.project.has_ai_features);
+    const outline =
+      parsed.payload?.outline && parsed.payload.outline.length > 0
+        ? parsed.payload.outline
+        : this.buildDefaultOutline(context.project.has_ai_features);
     await this.saveOutline(context, outline, userId);
 
     return {
@@ -570,19 +585,29 @@ Berikan maksimal 5 temuan paling berdampak dalam bahasa Indonesia.`;
     outputTokens: number;
   }> {
     const sectionNumber = input.sectionNumber || this.getNextSectionNumber(context);
+    const sectionTitle = this.getSectionTitle(sectionNumber);
+    const systemPrompt = getSectionSystemPrompt(sectionNumber, context.project.has_ai_features);
 
-    let systemPrompt = ORCHESTRATOR_PROMPT;
-    if (sectionNumber.startsWith('4')) {
-      systemPrompt = SECTION_4_PROMPT;
-    } else if (sectionNumber.startsWith('6')) {
-      systemPrompt = SECTION_6_PROMPT;
-    }
+    const cleanedUserInstruction = this.isMechanicalNavigationMessage(input.userMessage)
+      ? `Susun isi lengkap Bab ${sectionNumber} (${sectionTitle}) untuk produk "${context.project.name}" secara mendalam, terukur, dan konsisten dengan bab sebelumnya.`
+      : input.userMessage;
 
-    const userPrompt = `${formatContextForPrompt(context)}\n\n<section_to_generate>\n${sectionNumber}\n</section_to_generate>\n\n<user_instruction>\n${input.userMessage}\n</user_instruction>`;
+    const userPrompt = `${formatContextForPrompt(context)}
+
+<section_to_generate>
+Bab ${sectionNumber}: ${sectionTitle}
+</section_to_generate>
+
+<user_instruction>
+${cleanedUserInstruction}
+</user_instruction>
+
+Tuliskan dokumen lengkap Bab ${sectionNumber} (${sectionTitle}) khusus untuk produk "${context.project.name}" (domain: ${context.project.domain}) dalam format Markdown murni sesuai struktur wajib pada System Prompt. Jangan mengulang kalimat instruksi pengguna dan jangan menuliskan bagian "Langkah Selanjutnya".`;
+
     const llmRes = await sectionLLM.generateWithUsage(systemPrompt, userPrompt);
 
     let contentMarkdown = llmRes.text;
-    let messageToUser = `Draf Bab ${sectionNumber} (${this.getSectionTitle(sectionNumber)}) selesai disusun.`;
+    let messageToUser = `Draf Bab ${sectionNumber} (${sectionTitle}) untuk ${context.project.name} selesai disusun.`;
 
     const parsed = this.extractJSON(llmRes.text);
     if (parsed.payload?.content_markdown) {
@@ -606,7 +631,7 @@ Berikan maksimal 5 temuan paling berdampak dalam bahasa Indonesia.`;
         message_to_user: messageToUser,
         payload: {
           section_number: sectionNumber,
-          section_title: this.getSectionTitle(sectionNumber),
+          section_title: sectionTitle,
           content_markdown: contentMarkdown,
         },
       },
@@ -711,13 +736,14 @@ Berikan maksimal 5 temuan paling berdampak dalam bahasa Indonesia.`;
       projectName,
       projectDesc,
       context.project.domain,
+      context.project.has_ai_features,
       input.userMessage
     );
 
     const response: OrchestratorResponse = {
       action: 'GENERATE_SECTION',
       status: 'success',
-      message_to_user: `Draf Bab ${sectionNumber} (${title}) untuk ${projectName} siap ditinjau. Klik "Masukkan ke Dokumen" untuk menerapkannya ke editor.`,
+      message_to_user: `Draf Bab ${sectionNumber} (${title}) untuk ${projectName} siap ditinjau. Klik "Timpa Bab" atau "Sisipkan di Bawah" untuk menerapkannya ke editor.`,
       payload: {
         section_number: sectionNumber,
         section_title: title,
@@ -732,23 +758,413 @@ Berikan maksimal 5 temuan paling berdampak dalam bahasa Indonesia.`;
     };
   }
 
+  private isMechanicalNavigationMessage(message: string): boolean {
+    const normalized = message.toLowerCase().trim();
+    return (
+      normalized.includes('sudah selesai') ||
+      normalized.includes('lanjut susun bab') ||
+      normalized.includes('outline disetujui') ||
+      /^susun draf bab \d+/i.test(normalized)
+    );
+  }
+
   private buildContextualFallbackSection(
     sectionNumber: string,
     title: string,
     projectName: string,
     projectDesc: string,
     domain: string,
+    hasAiFeatures: boolean,
     userInstruction: string
   ): string {
-    if (sectionNumber === '4') {
-      return `# ${sectionNumber}. ${title}\n\n## Konteks Produk\n${projectName} (${domain}) — ${projectDesc}\n\n## Skenario Penerimaan (BDD)\n- **Given** pengguna masuk ke workspace ${projectName} dengan hak akses valid\n- **When** pengguna menjalankan instruksi: *${userInstruction}*\n- **Then** sistem memproses data secara atomik, memperbarui status UI secara real-time, dan mencatat riwayat perubahan.\n\n## Aturan Validasi\n- Semua payload input divalidasi dengan skema ketat sebelum disimpan.\n- Akses lintas akun pengguna ditolak pada level otorisasi.`;
-    }
+    const cleanInstructionNote =
+      !this.isMechanicalNavigationMessage(userInstruction) && userInstruction.trim().length > 10
+        ? `\n\n> **Catatan Fokus Tambahan:** ${userInstruction.trim()}`
+        : '';
 
-    if (sectionNumber === '6') {
-      return `# ${sectionNumber}. ${title}\n\n## Arsitektur AI pada ${projectName}\n- **Orkestrator Multi-Provider:** Mendukung Gemini, Anthropic, dan OpenAI dengan fallback terstruktur.\n- **Target Performa:** Latensi P95 di bawah 4 detik untuk generasi draf per bab.\n- **Telemetry:** Mencatat input token, output token, dan biaya per permintaan.`;
-    }
+    switch (sectionNumber) {
+      case '1':
+        return `# 1. Executive Summary
 
-    return `# ${sectionNumber}. ${title}\n\n## Ringkasan Kontekstual (${projectName})\n${projectDesc}\n\n## Poin Spesifikasi Utama\n- Disusun selaras dengan domain **${domain}** serta arahan terbaru: *${userInstruction}*.\n- Mendefinisikan perilaku sistem yang dapat diuji langsung oleh tim engineering dan QA.\n- Mengutamakan konsistensi antar bab serta kesiapan produksi sejak rilis V1.`;
+## 1.1 Ringkasan Eksekutif & Visi Produk
+**${projectName}** adalah produk pada domain \`${domain}\` yang dirancang untuk memberikan pengalaman layanan yang cepat, terukur, dan transparan sejak rilis versi pertama (V1). ${projectDesc}
+
+Visi jangka menengah **${projectName}** adalah menyederhanakan alur kerja manual yang sebelumnya rawan kesalahan dan lambat menjadi proses digital end-to-end dengan status yang dapat dipantau secara real-time oleh seluruh pemangku kepentingan.
+
+## 1.2 Latar Belakang & Pernyataan Masalah (Problem Statement)
+- **Proses Manual & Terfragmentasi:** Pengguna saat ini harus menjalani tahapan berulang atau berpindah saluran komunikasi yang memicu keterlambatan penyelesaian layanan.
+- **Minimnya Visibilitas Status:** Pemohon dan pengelola kesulitan melacak progres proses yang sedang berjalan secara langsung, sehingga menimbulkan antrean pertanyaan dan pengulangan input data.
+- **Risiko Inkonsistensi Data:** Pencatatan tanpa validasi skema baku menyebabkan berkas tidak lengkap baru terdeteksi di tahap akhir.
+
+## 1.3 Solusi yang Diusulkan & Proposisi Nilai
+| Masalah Saat Ini | Kapabilitas Solusi ${projectName} | Dampak Terukur |
+|------------------|-----------------------------------|----------------|
+| Input data berulang & rawan salah format | Formulir terstruktur dengan validasi otomatis sebelum kirim | Menurunkan tingkat revisi berkas hingga >= 50% |
+| Status proses tidak transparan | Pelacakan status bertahap (Draft -> Diproses -> Selesai) real-time | Memangkas waktu tindak lanjut operasional <= 1 hari kerja |
+| Rekap laporan manual | Dasbor ringkasan aktivitas & riwayat audit terpusat | Menghemat waktu administrasi operator >= 60% |
+
+## 1.4 Cakupan Rilis V1 vs Fase Lanjutan
+- **Rilis V1 (MVP):** Autentikasi pengguna berbasis peran, alur pengajuan/transaksi inti, pelacakan status real-time, notifikasi status, serta manajemen data oleh operator/admin.
+- **Fase Berikutnya (V1.1+):** Otomasi integrasi sistem eksternal lanjutan, analitik prediktif beban operasional, dan dukungan kanal multi-platform tambahan.${cleanInstructionNote}`;
+
+      case '2':
+        return `# 2. Goals & Scope
+
+## 2.1 Tujuan Bisnis & Tujuan Produk
+1. **Efisiensi Operasional (90 Hari):** Mempercepat siklus penyelesaian alur utama pada **${projectName}** minimal 50% dibandingkan proses manual.
+2. **Keandalan Data & Kepatuhan (90 Hari):** Memastikan 100% transaksi/pengajuan melewati validasi kelengkapan wajib sebelum masuk antrean petugas.
+3. **Adopsi Pengguna Berkelanjutan (6 Bulan):** Menjadikan **${projectName}** kanal utama layanan dengan retensi pengguna aktif bulanan yang stabil.
+
+## 2.2 Metrik Keberhasilan (Success Metrics / KPI)
+| Kategori | Metrik KPI | Baseline Saat Ini | Target V1 (90 Hari) | Target 6 Bulan | Cara Pengukuran |
+|----------|------------|-------------------|---------------------|----------------|-----------------|
+| Efisiensi | Waktu penyelesaian alur utama | 1-3 hari manual | <= 5 menit pengajuan, < 24 jam proses | < 12 jam proses | Timestamp status pada database |
+| Kualitas | Rasio pengajuan ditolak akibat data kurang | ~30% berkas | <= 10% pengajuan | <= 5% pengajuan | Log validasi & alasan penolakan |
+| Adopsi | Tingkat adopsi pengguna aktif mingguan | 0% (baru rilis) | >= 60% target pengguna | >= 80% target pengguna | Analitik sesi login & transaksi |
+| Keandalan | Tingkat error API kritis (5xx) | N/A | < 0.5% permintaan | < 0.2% permintaan | Monitoring server & log error |
+| Kepuasan | Skor kepuasan pengguna (CSAT) | Belum terukur | >= 4.2 / 5.0 | >= 4.5 / 5.0 | Survei singkat pasca-layanan |
+
+## 2.3 Ruang Lingkup Rilis V1 (In-Scope)
+- Registrasi, login aman, dan pengelolaan profil pengguna sesuai hak akses.
+- Modul alur kerja inti **${projectName}** (pembuatan data/pengajuan, unggah lampiran pendukung, validasi input).
+- Antrean kerja petugas/admin untuk verifikasi, persetujuan, atau permintaan revisi disertai catatan.
+- Riwayat aktivitas dan notifikasi pembaruan status ke pengguna terkait.
+
+## 2.4 Di Luar Ruang Lingkup Rilis V1 (Out-of-Scope)
+- Integrasi kustom dengan sistem legacy/ERP pihak ketiga yang belum memiliki API standar.
+- Aplikasi desktop native offline penuh tanpa koneksi internet.
+- Kustomisasi alur persetujuan dinamis bertingkat tanpa batas oleh pengguna akhir (dijadwalkan di V2).
+
+## 2.5 Asumsi Strategis & Ketergantungan
+- Pengguna memiliki akses perangkat pada platform target (\`${domain}\`) dengan koneksi minimal 3G/4G stabil.
+- SOP operasional tim admin/verifikator telah selaras dengan status alur kerja di dalam aplikasi.${cleanInstructionNote}`;
+
+      case '3':
+        return `# 3. Target Users
+
+## 3.1 Matriks Segmen & Peran Pengguna
+| Peran Pengguna | Kategori | Tanggung Jawab Utama | Frekuensi Penggunaan | Hak Akses Utama (RBAC) |
+|----------------|----------|----------------------|----------------------|------------------------|
+| Pengguna Akhir / Pemohon | Eksternal | Mengisi data, mengunggah syarat, memantau status layanan | Sesuai kebutuhan (Mingguan/Bulanan) | Create, Read milik sendiri, Edit saat revisi |
+| Petugas Operasional / Verifikator | Internal | Memeriksa kelengkapan, memvalidasi data, meminta revisi | Harian | Read antrean, Update status verifikasi |
+| Supervisor / Pimpinan Pengelola | Internal | Memberikan persetujuan akhir dan memantau SLA kinerja | Harian / Mingguan | Approve/Reject final, Read laporan agregat |
+| Administrator Sistem | Internal | Mengelola master data, peran pengguna, dan konfigurasi layanan | Berkala | Full admin config & audit log |
+
+## 3.2 Persona Pengguna Utama
+
+### Persona 1: Pengguna Akhir / Pemohon Layanan
+- **Profil & Konteks:** Pengguna dengan tingkat literasi digital beragam yang membutuhkan kepastian proses cepat tanpa harus datang berulang kali.
+- **Perangkat & Jaringan:** Smartphone kelas menengah / peramban standar pada jaringan 4G yang terkadang tidak stabil.
+- **Jobs-to-be-Done:** Menyelesaikan pengajuan atau transaksi di **${projectName}** dalam satu kali alur yang jelas dan menerima konfirmasi status secara transparan.
+- **Pain Points:** Formulir membingungkan, syarat tidak jelas di awal, dan tidak tahu proses sudah sampai tahap mana.
+
+### Persona 2: Petugas Verifikator / Admin Operasional
+- **Profil & Konteks:** Staf operasional yang menangani puluhan hingga ratusan permintaan masuk setiap minggu.
+- **Perangkat & Jaringan:** Desktop atau tablet kantor dengan kebutuhan pemindaian cepat atas kelengkapan berkas.
+- **Jobs-to-be-Done:** Menyaring permintaan yang valid, memproses persetujuan secara tertib, dan mencatat alasan penolakan/revisi dengan cepat.
+- **Pain Points:** Data pemohon sering kurang lengkap sehingga harus menghubungi manual satu per satu.
+
+## 3.3 Perbandingan Perjalanan Pengguna (As-Is vs To-Be)
+| Tahap | Kondisi Saat Ini (As-Is) | Kondisi Target dengan ${projectName} (To-Be) |
+|-------|--------------------------|-----------------------------------------------|
+| Persiapan | Mencari informasi syarat secara terpisah | Daftar syarat tampil jelas sebelum pengisian dimulai |
+| Pengajuan | Mengisi berkas manual & menyerahkan fisik/chat | Pengisian formulir tervalidasi langsung dari aplikasi |
+| Verifikasi | Menunggu tanpa kepastian status | Status real-time per tahap + notifikasi bila perlu revisi |
+| Penyelesaian | Pengambilan hasil manual & arsip tercecer | Hasil terdokumentasi otomatis dalam riwayat akun |${cleanInstructionNote}`;
+
+      case '4':
+        return `# 4. Functional Requirements
+
+## 4.1 Matriks Fitur & Aturan Bisnis Inti
+| ID Fitur | Modul | Deskripsi Aturan Bisnis untuk ${projectName} | Prioritas (MoSCoW) |
+|----------|-------|----------------------------------------------|---------------------|
+| FR-01 | Autentikasi & RBAC | Pengguna wajib terautentikasi; akses data terisolasi berdasarkan pemilik dan peran | MUST |
+| FR-02 | Pengajuan / Transaksi Inti | Formulir inti memvalidasi seluruh field wajib dan format lampiran sebelum disimpan | MUST |
+| FR-03 | Verifikasi & Status Berjenjang | Petugas dapat mengubah status (Menunggu -> Verifikasi -> Disetujui/Revisi) dengan catatan wajib saat revisi/tolak | MUST |
+| FR-04 | Pelacakan & Notifikasi Status | Setiap transisi status tercatat pada linimasa audit dan memicu pembaruan ke pengguna terkait | SHOULD |
+| FR-05 | Pencarian, Filter & Ekspor Riwayat | Operator dapat memfilter daftar berdasarkan status, rentang tanggal, dan kata kunci | COULD |
+
+## 4.2 User Stories & Acceptance Criteria
+
+### Story ID: [US-001]
+**As a** pengguna akhir terdaftar pada ${projectName},
+**I want to** mengirimkan formulir layanan beserta dokumen pendukung yang tervalidasi otomatis,
+**So that** permohonan saya langsung masuk antrean verifikasi tanpa risiko ditolak karena field wajib terlewat.
+
+**Priority:** MUST
+**Effort Estimate:** M
+
+#### Acceptance Criteria
+- **Given** pengguna berada pada halaman pembuatan permohonan baru dengan sesi login valid
+  **When** pengguna mengisi seluruh field wajib, mengunggah lampiran valid (<= 5 MB), dan menekan tombol "Kirim"
+  **Then** sistem menyimpan data dengan status awal "Menunggu Verifikasi", menghasilkan nomor referensi unik, dan menampilkannya di daftar riwayat dalam <= 2 detik.
+
+- **Given** pengguna membiarkan salah satu field wajib kosong atau mengunggah berkas melebihi batas 5 MB
+  **When** pengguna menekan tombol "Kirim"
+  **Then** sistem membatalkan pengiriman, mempertahankan input yang sudah diisi, dan menampilkan pesan error spesifik tepat di bawah field terkait.
+
+#### Assumptions
+- Daftar jenis layanan dan syarat field wajib telah dikonfigurasi di master data sistem.
+
+#### Open Questions
+- Apakah pengguna diperbolehkan menyimpan draf sementara sebelum dikirim final pada V1?
+
+---
+
+### Story ID: [US-002]
+**As a** petugas verifikator internal,
+**I want to** meninjau detail permohonan masuk lalu menyetujui atau mengembalikan untuk revisi dengan alasan terstruktur,
+**So that** hanya data yang memenuhi syarat yang diteruskan ke tahap persetujuan akhir.
+
+**Priority:** MUST
+**Effort Estimate:** M
+
+#### Acceptance Criteria
+- **Given** petugas membuka item berstatus "Menunggu Verifikasi" pada antrean kerja
+  **When** petugas memilih aksi "Setujui Verifikasi" dan mengonfirmasi tindakan
+  **Then** status berubah menjadi "Terverifikasi", waktu serta ID petugas tercatat di log audit, dan pengguna pemohon melihat pembaruan status secara langsung.
+
+- **Given** petugas menemukan data kurang lengkap dan memilih aksi "Minta Revisi" tanpa mengisi catatan alasan
+  **When** petugas mencoba menyimpan keputusan revisi
+  **Then** sistem menolak aksi tersebut dan menampilkan pesan bahwa alasan revisi minimal 10 karakter wajib diisi.
+
+#### Assumptions
+- Hak akses verifikasi hanya diberikan kepada peran petugas atau supervisor yang telah disetujui administrator.
+
+#### Open Questions
+- Berapa batas waktu SLA maksimal sebelum pengajuan berstatus "Menunggu Verifikasi" memicu pengingat otomatis?${cleanInstructionNote}`;
+
+      case '5':
+        return `# 5. UX & User Flows
+
+## 5.1 Prinsip Desain Antarmuka & Aksesibilitas
+- **Kejelasan Langkah (Progressive Disclosure):** Formulir kompleks dipecah per langkah logis dengan indikator progres yang mudah dipahami pengguna dengan berbagai tingkat literasi digital.
+- **Hierarki Aksi Tegas:** Setiap layar memiliki satu aksi utama yang kontras, label tombol berbentuk kata kerja konkret (mis. "Kirim Pengajuan", bukan sekadar "OK"), dan ukuran area sentuh minimal 44x44 px untuk perangkat seluler.
+- **Bahasa Sederhana & Konsisten:** Pesan sistem dan error menggunakan bahasa Indonesia sehari-hari yang menjelaskan penyebab serta langkah perbaikannya.
+
+## 5.2 Arsitektur Informasi & Peta Navigasi Layar
+1. **Layar Autentikasi:** Login, Registrasi, dan Pemulihan Akun.
+2. **Beranda / Ringkasan Layanan:** Kartu pintasan layanan utama, pengajuan aktif terakhir, dan status ringkas.
+3. **Alur Formulir Inti:** Pemilihan jenis layanan -> Pengisian data -> Unggah lampiran -> Pratinjau & Konfirmasi.
+4. **Riwayat & Detail Pelacakan:** Daftar transaksi dengan filter status serta linimasa tahapan proses.
+5. **Workspace Verifikator (Peran Internal):** Antrean masuk, panel tinjauan dokumen, dan kontrol keputusan status.
+
+## 5.3 Alur Pengguna Inti (End-to-End User Flows)
+1. **Alur Pemohon Mengajukan Layanan:** Masuk aplikasi -> Pilih jenis layanan -> Isi formulir tervalidasi -> Unggah dokumen syarat -> Tinjau ringkasan -> Kirim -> Terima nomor tiket & pantau progres di Riwayat.
+2. **Alur Penanganan Revisi:** Pemohon menerima status "Perlu Revisi" -> Buka detail pengajuan -> Baca catatan petugas -> Perbaiki field atau unggah ulang lampiran -> Kirim ulang tanpa mengisi ulang data yang sudah benar.
+3. **Alur Petugas Memproses Antrean:** Login sebagai petugas -> Filter status "Menunggu Verifikasi" -> Buka detail & periksa lampiran -> Pilih "Setujui" atau "Minta Revisi" -> Sistem mencatat audit trail & memperbarui status pemohon.
+
+## 5.4 Penanganan State Khusus
+| Kondisi | Perilaku Antarmuka | Pesan / Aksi Pemulihan |
+|---------|---------------------|------------------------|
+| Koneksi terputus saat kirim | Tampilkan banner status offline tanpa menghapus input formulir | "Koneksi terputus. Periksa jaringan Anda lalu tekan Coba Lagi." |
+| Daftar riwayat masih kosong | Tampilkan ilustrasi ringkas & CTA langsung ke alur utama | "Belum ada pengajuan. Mulai pengajuan pertama Anda." |
+| Unggah file gagal / terlalu besar | Tandai kotak unggah dengan batas merah dan hentikan upload | "Ukuran berkas melebihi 5 MB. Pilih berkas PDF/JPG yang lebih kecil." |
+| Akses tidak berizin (401/403) | Arahkan ke halaman login atau tampilkan pesan pembatasan peran | "Sesi berakhir atau Anda tidak memiliki akses ke halaman ini." |
+
+## 5.5 Panduan Microcopy & Notifikasi Status
+- **Status Menunggu:** *"Permohonan #ID telah diterima dan menunggu pemeriksaan petugas."*
+- **Status Revisi:** *"Perlu perbaikan data: [alasan petugas]. Silakan perbarui sebelum diproses lanjut."*
+- **Status Selesai:** *"Layanan #ID telah disetujui dan siap diunduh/digunakan."*${cleanInstructionNote}`;
+
+      case '6':
+        return hasAiFeatures
+          ? `# 6. AI/ML Requirements
+
+## 6.1 Use Case & Decision Rationale
+**AI Use Case Type:** HYBRID (EXTRACTION & CLASSIFICATION)
+
+**Problem Statement (AI-Specific):**
+Pada **${projectName}**, pengguna sering mengunggah dokumen pendukung atau mengisi deskripsi kebutuhan secara tidak seragam, sementara petugas membutuhkan waktu lama untuk memeriksa kelengkapan dan mengelompokkan prioritas/jenis layanan secara manual.
+
+| Alternatif | Keterbatasan Pendekatan Non-AI | Keunggulan AI pada ${projectName} |
+|------------|--------------------------------|-----------------------------------|
+| Aturan statis (Regex) | Rapuh terhadap variasi format dokumen & bahasa alami pengguna | Mampu mengekstrak entitas kunci & mengklasifikasikan kategori dari teks/lampiran tidak terstruktur |
+| Pemeriksaan manual penuh | Memakan waktu 3-5 menit per berkas dan memicu antrean panjang | Menyediakan pra-validasi otomatis dalam <= 2.5 detik sebelum ditinjau petugas |
+
+**Out of Scope for AI:**
+AI tidak diperbolehkan mengambil keputusan persetujuan akhir secara otonom tanpa verifikasi petugas berwenang pada keputusan berdampak hukum/administratif.
+
+## 6.2 Persyaratan Data & Kepatuhan
+- **Sumber Data:** Data formulir historis yang telah dianonimkan dan contoh dokumen uji internal dengan persetujuan pengguna.
+- **Privasi & PII:** Seluruh data pribadi (NIK, nomor telepon, alamat lengkap) wajib di-masking atau dienkripsi saat pencatatan log evaluasi sesuai UU PDP Indonesia.
+- **Retensi Log Inferensi:** Log prompt/hasil AI dibatasi maksimal 30 hari untuk audit kualitas.
+
+## 6.3 Spesifikasi Model & Target Performa
+| Metrik | Target Produksi | Baseline Manual | Stretch Goal |
+|--------|-----------------|-----------------|--------------|
+| F1-Score Klasifikasi / Ekstraksi | >= 0.88 | 0.75 (aturan statis) | >= 0.93 |
+| Latensi Inferensi P95 | <= 2.5 detik | 3-5 menit (manual) | <= 1.2 detik |
+| Tingkat Penerimaan Saran AI oleh Petugas | >= 85% | N/A | >= 92% |
+| Estimasi Biaya per 1.000 Permintaan | <= $1.50 | ~$25 (waktu staf) | <= $0.80 |
+
+**Ambang Kepercayaan (Confidence Thresholds):**
+- **Skor >= 0.85:** Pra-isi kolom formulir atau rekomendasikan kategori otomatis dengan label "Saran AI".
+- **0.65 <= Skor < 0.85:** Tampilkan saran dengan penanda kuning agar petugas memverifikasi manual.
+- **Skor < 0.65:** Nonaktifkan pengisian otomatis dan arahkan langsung ke input/tinjauan manual.
+
+## 6.4 Strategi Fallback & Human-in-the-Loop (HITL)
+| Kondisi Pemicu | Aksi Fallback | SLA Pemulihan | Pemilik |
+|----------------|---------------|---------------|---------|
+| Timeout layanan AI (> 5 detik) | Beralih ke validasi skema aturan dasar & lanjutkan alur manual | Seketika (0ms blokir) | Backend Service |
+| Skor kepercayaan < 0.65 | Tandai item untuk pemeriksaan penuh oleh petugas verifikator | Sesuai antrean SLA | Tim Operasional |
+| Output AI gagal validasi JSON | Tolak hasil AI secara diam-diam dan gunakan form kosong tervalidasi | Seketika | Platform |
+
+## 6.5 Etika, Keamanan & Pemantauan Berkelanjutan
+- **Transparansi Pengguna:** Setiap saran otomatis wajib mencantumkan label *"Dibantu AI — mohon periksa kembali sebelum mengirim"*.
+- **Pertahanan Prompt Injection:** Input pengguna dipisahkan secara ketat dari instruksi sistem dan divalidasi dengan skema JSON sebelum ditampilkan di UI.
+- **Monitoring:** Pantau rasio koreksi manual pengguna (override rate); bila melebihi 20% selama 7 hari berturut-turut, lakukan evaluasi ulang prompt/dataset.${cleanInstructionNote}`
+          : `# 6. AI/ML Requirements
+
+> **Catatan Status Modul:** Proyek **${projectName}** saat ini menonaktifkan fitur AI/ML (\`has_ai_features = false\`). Seluruh alur bisnis pada rilis V1 menggunakan logika deterministik berbasis aturan validasi yang transparan dan mudah diaudit. Jika kebutuhan otomasi cerdas diaktifkan pada fase berikutnya, spesifikasi model, dataset, ambang kepercayaan, dan fallback HITL dapat ditambahkan pada bab ini.`;
+
+      case '7':
+        return `# 7. Non-Functional Requirements
+
+## 7.1 Target Performa & Latensi (SLA)
+| Komponen | Metrik Target (P95) | Kondisi Beban Normal |
+|----------|---------------------|----------------------|
+| Waktu muat layar awal (First Contentful Load) | <= 2.0 detik | Koneksi 4G standar |
+| Endpoint baca daftar/detail (GET) | <= 300 ms | <= 200 concurrent users |
+| Endpoint simpan/perbarui status (POST/PATCH) | <= 500 ms | Termasuk penulisan audit log |
+| Unggah lampiran dokumen (<= 5 MB) | <= 4.0 detik | Koneksi 4G >= 5 Mbps |
+
+## 7.2 Keamanan, Autentikasi & Privasi Data
+- **Kontrol Autentikasi & Sesi:** Token/cookie sesi bertanda tangan kriptografis (\`HttpOnly\`, \`SameSite=Lax\`), batas percobaan login gagal (rate limiting), dan hashing kata sandi standar industri (bcrypt/argon2/PBKDF2).
+- **Otorisasi & Isolasi Data (RBAC & RLS):** Setiap permintaan baca/tulis wajib memverifikasi kepemilikan (\`owner_id\`) atau peran resmi di level server/database untuk mencegah akses lintas akun (IDOR).
+- **Enkripsi Data:** Seluruh lalu lintas wajib menggunakan HTTPS/TLS 1.3; data sensitif & lampiran di penyimpanan dienkripsi saat diam (AES-256).
+- **Validasi Input & Unggahan:** Validasi tipe MIME aktual, batas ukuran file, sanitasi XSS, serta kepatuhan terhadap prinsip minimasi data UU PDP Indonesia.
+
+## 7.3 Skalabilitas & Kapasitas Beban
+- Sistem dirancang mendukung pertumbuhan hingga 10x lonjakan trafik musiman melalui arsitektur backend stateless, indeks database pada kolom status & pemilik, serta penyimpanan lampiran terpisah di Object Storage.
+
+## 7.4 Keandalan, Ketersediaan & Pemulihan Bencana
+- **Target Uptime:** >= 99.5% per bulan pada jam operasional layanan.
+- **Pencadangan Otomatis:** Backup harian database transaksional dengan retensi minimal 30 hari.
+- **Target Pemulihan:** Recovery Time Objective (**RTO**) <= 2 jam dan Recovery Point Objective (**RPO**) <= 15 menit.
+
+## 7.5 Kompatibilitas & Aksesibilitas
+- Mendukung 2 versi mayor terakhir peramban modern (Chrome, Safari, Firefox, Edge) serta perangkat mobile Android/iOS versi aktif terpopuler, dengan rasio kontras teks memenuhi standar WCAG 2.1 AA.${cleanInstructionNote}`;
+
+      case '8':
+        return `# 8. Technical Architecture
+
+## 8.1 Arsitektur Sistem Tingkat Tinggi
+Arsitektur **${projectName}** (\`${domain}\`) dibagi ke dalam lapisan modular agar mudah dirawat, diuji, dan diskalakan:
+
+\`\`\`
+[Client App (${domain})]
+        |  HTTPS / JSON + Multipart Upload
+        v
+[API Gateway / App Server] ---> [Auth & RBAC Middleware]
+        |
+        +---> [Database Transaksional (PostgreSQL + RLS)]
+        +---> [Object Storage (Dokumen & Lampiran Terenkripsi)]
+        +---> [Notification Worker (Push / Email / WhatsApp)]${
+          hasAiFeatures ? '\n        +---> [AI Inference Service + Rule Fallback]' : ''
+        }
+\`\`\`
+
+## 8.2 Model Data & Entitas Inti
+| Entitas | Atribut Kunci | Relasi & Indeks Penting |
+|---------|---------------|-------------------------|
+| \`users\` | \`id\`, \`full_name\`, \`email\`, \`role\`, \`created_at\` | Indeks unik pada \`email\`; relasi 1:N ke pengajuan |
+| \`service_requests\` | \`id\`, \`user_id\`, \`service_type\`, \`status\`, \`payload_json\`, \`submitted_at\` | FK \`user_id\`; indeks komposit \`(status, submitted_at DESC)\` |
+| \`attachments\` | \`id\`, \`request_id\`, \`storage_key\`, \`mime_type\`, \`size_bytes\` | FK \`request_id\` (cascade/restrict sesuai kebijakan arsip) |
+| \`audit_logs\` | \`id\`, \`request_id\`, \`actor_id\`, \`from_status\`, \`to_status\`, \`notes\`, \`created_at\` | Append-only; indeks pada \`request_id\` |
+
+## 8.3 Daftar Endpoint API & Integrasi Eksternal
+| Method & Path | Fungsi | Autentikasi / Role | Respons Utama |
+|---------------|--------|--------------------|---------------|
+| \`POST /api/auth/login\` | Autentikasi pengguna | Publik (Rate-limited) | Sesi terautentikasi & profil peran |
+| \`GET /api/requests\` | Daftar transaksi/pengajuan sesuai peran | Pemohon (milik sendiri) / Petugas | Paginated list + metadata status |
+| \`POST /api/requests\` | Membuat pengajuan baru tervalidasi | Pemohon terautentikasi | \`201 Created\` dengan nomor tiket |
+| \`PATCH /api/requests/:id/status\` | Verifikasi / revisi / persetujuan status | Petugas / Supervisor (RBAC) | Status terbaru & catatan audit |
+| \`POST /api/uploads\` | Unggah lampiran dokumen aman | Pemohon terautentikasi | ID/metadata berkas terverifikasi |
+
+## 8.4 Observability, Logging & Audit Trail
+- Setiap permintaan mutasi mencatat \`request_id\`, \`actor_id\`, timestamp UTC, dan kode hasil tanpa menyimpan data rahasia/token di log teks.
+- Perubahan status penting bersifat immutable pada tabel \`audit_logs\` untuk keperluan penelusuran dan akuntabilitas.${cleanInstructionNote}`;
+
+      case '9':
+        return `# 9. Release Strategy
+
+## 9.1 Peta Jalan & Tahapan Peluncuran
+| Fase | Target Waktu | Peserta / Cakupan | Tujuan Utama | Kriteria Lanjut ke Fase Berikutnya |
+|------|--------------|-------------------|--------------|------------------------------------|
+| Fase 1: Internal Alpha | Minggu 1-2 | Tim QA, Product & Admin Internal | Memverifikasi seluruh skenario BDD, RBAC & kestabilan API | 0 bug blocker/critical, seluruh test suite lulus |
+| Fase 2: Pilot / Beta Terbatas | Minggu 3-4 | 10-20% pengguna awal & petugas percontohan | Menguji alur nyata di lapangan dan kejelasan microcopy | Tingkat penyelesaian alur >= 85%, error API < 0.5% |
+| Fase 3: Peluncuran V1 (GA) | Minggu 5 | 100% target pengguna | Operasional penuh menggantikan alur manual lama | Monitoring uptime >= 99.5% stabil 7 hari berturut-turut |
+| Fase 4: Iterasi V1.1 | Minggu 6+ | Seluruh pengguna | Optimasi berdasarkan umpan balik Beta & V1 | Prioritas backlog disepakati dari metrik adopsi |
+
+## 9.2 Kriteria Kesiapan Rilis (Release Readiness Checklist)
+- [ ] Seluruh skenario Acceptance Criteria (Bab 4) terverifikasi lulus di lingkungan staging.
+- [ ] Audit keamanan otorisasi (anti-akses lintas akun, validasi input, rate limiting) selesai diuji.
+- [ ] Uji beban puncak (load test) memenuhi SLA latensi pada Bab 7.
+- [ ] Prosedur backup database & pemulihan telah diuji coba sukses minimal 1 kali.
+
+## 9.3 Strategi Onboarding, Migrasi & Pelatihan Pengguna
+- **Petugas / Admin:** Sesi pelatihan langsung 60 menit disertai panduan ringkas penanganan antrean dan revisi.
+- **Pengguna Akhir:** Panduan langkah pertama (first-time tips) langsung di dalam aplikasi dan poster/tautan ringkas alur layanan.
+
+## 9.4 Rencana Rollback & Mitigasi Insiden Hari Peluncuran
+- Gunakan feature flag untuk menonaktifkan modul non-kritis bila terjadi lonjakan error tanpa menghentikan layanan utama.
+- Jika tingkat error 5xx melebihi 2% selama > 5 menit atau terdapat regresi integritas data, lakukan rollback build ke rilis stabil sebelumnya dalam <= 15 menit serta aktifkan mode pengumuman pemeliharaan.${cleanInstructionNote}`;
+
+      case '10':
+        return `# 10. Risks & Open Questions
+
+## 10.1 Matriks Manajemen Risiko
+| ID | Kategori | Deskripsi Risiko | Probabilitas | Dampak | Strategi Mitigasi & Pemilik |
+|----|----------|------------------|--------------|--------|-----------------------------|
+| R-01 | Adopsi Produk | Pengguna terbiasa dengan proses manual/chat sehingga enggan beralih ke ${projectName} | Sedang | Tinggi | Sederhanakan formulir <= 5 menit, sediakan panduan visual, dan aktifkan notifikasi status jelas (Product) |
+| R-02 | Operasional | Penumpukan antrean verifikasi akibat kurangnya kapasitas petugas saat jam sibuk | Sedang | Tinggi | Terapkan filter prioritas SLA, validasi kelengkapan di sisi klien sebelum kirim (Ops Lead) |
+| R-03 | Keamanan | Kebocoran data pribadi atau akses tidak sah ke dokumen pengguna lain | Rendah | Kritis | Terapkan RLS/ownership check ketat di server, enkripsi berkas, dan audit izin berkala (Tech Lead) |
+| R-04 | Teknis / Jaringan | Koneksi internet tidak stabil menyebabkan pengiriman formulir gagal atau ganda | Tinggi | Sedang | Gunakan idempotency key, simpan draf lokal sementara, dan tampilkan retry yang aman (Engineering) |
+| R-05 | Kepatuhan | Perubahan syarat administratif atau kebijakan privasi data di tengah proyek | Sedang | Sedang | Pisahkan konfigurasi syarat layanan ke master data dinamis agar tidak perlu rilis ulang kode (PM) |
+
+## 10.2 Daftar Pertanyaan Terbuka (Open Questions)
+| ID | Pertanyaan Keputusan | Opsi yang Dipertimbangkan | PIC / Pemilik | Target Tenggat |
+|----|----------------------|----------------------------|---------------|----------------|
+| OQ-01 | Kanal notifikasi utama apa yang wajib aktif pada V1 saat status berubah? | A) Notifikasi dalam aplikasi + Email, B) Tambah integrasi WhatsApp Gateway | Product Owner | Sebelum Sprint 2 |
+| OQ-02 | Berapa lama masa retensi arsip berkas lampiran setelah layanan selesai? | A) 1 tahun aktif + arsip dingin, B) 5 tahun sesuai aturan dokumen | Compliance / Operasional | Sebelum UAT |
+| OQ-03 | Apakah diperlukan tanda tangan/verifikasi QR pada dokumen keluaran V1? | A) Nomor tiket terverifikasi, B) QR Code verifikasi keaslian | Stakeholder Utama | Sebelum Sprint 3 |
+
+## 10.3 Asumsi Kritis yang Perlu Divalidasi
+- Ketersediaan administrator/petugas terlatih sebelum fase uji coba terbatas (Pilot) dimulai.
+- Format dan ukuran maksimal lampiran dokumen yang umum dimiliki pengguna telah sesuai batas sistem (<= 5 MB).${cleanInstructionNote}`;
+
+      case '11':
+      default:
+        return `# 11. Appendix
+
+## 11.1 Glosarium Istilah Domain & Teknis
+| Istilah | Definisi dalam Konteks ${projectName} |
+|---------|---------------------------------------|
+| PRD (Product Requirements Document) | Dokumen spesifikasi produk yang menjadi acuan bersama tim Product, Design, Engineering, dan QA. |
+| RBAC (Role-Based Access Control) | Mekanisme pembatasan hak akses berdasarkan peran pengguna (Pemohon, Petugas, Supervisor, Admin). |
+| BDD (Given / When / Then) | Format penulisan kriteria penerimaan yang menggambarkan kondisi awal, aksi, dan hasil terukur untuk pengujian QA. |
+| SLA (Service Level Agreement) | Komitmen target waktu respons sistem maupun waktu penyelesaian proses layanan. |
+| RTO & RPO | Target waktu maksimal pemulihan layanan (RTO) dan batas toleransi kehilangan data (RPO) saat gangguan terjadi. |
+| Audit Trail | Catatan kronologis perubahan status dan aktor yang melakukannya serta tidak dapat diubah secara sepihak. |
+
+## 11.2 Standar, Regulasi & Referensi Terkait
+- **UU No. 27 Tahun 2022 tentang Pelindungan Data Pribadi (UU PDP):** Acuan persetujuan pemrosesan data, enkripsi, dan hak penghapusan/pembatasan data pribadi.
+- **OWASP Top 10 & ASVS Level 1-2:** Standar keamanan aplikasi web/API mencakup pencegahan IDOR, XSS, injeksi, dan manajemen sesi aman.
+- **WCAG 2.1 Level AA:** Pedoman aksesibilitas antarmuka untuk keterbacaan dan kemudahan navigasi.
+
+## 11.3 Ringkasan Pemetaan Artefak Pendukung
+| Artefak | Tujuan | Pemilik | Status |
+|---------|--------|---------|--------|
+| Desain Wireframe & UI Kit | Referensi tata letak layar dan komponen interaksi | Product Designer | Menyusul setelah Bab 5 disetujui |
+| Spesifikasi Kontrak API (OpenAPI) | Dokumentasi detail skema request/response endpoint | Backend Engineer | Mengacu Bab 4 & Bab 8 |
+| Rencana Uji QA (Test Plan) | Kasus uji otomatis & manual berbasis skenario BDD | QA Engineer | Mengacu Bab 4 & Bab 7 |
+
+## 11.4 Log Perubahan Dokumen
+| Versi | Tanggal | Peran | Ringkasan Perubahan |
+|-------|---------|-------|---------------------|
+| v1.0-draft | ${new Date().toISOString().slice(0, 10)} | Product Team | Penyusunan awal PRD lengkap 11 bab untuk **${projectName}** |${cleanInstructionNote}`;
+    }
   }
 
   private buildDefaultOutline(hasAiFeatures: boolean): OutlineNode[] {
@@ -783,7 +1199,7 @@ Berikan maksimal 5 temuan paling berdampak dalam bahasa Indonesia.`;
   ): Promise<void> {
     if (!isSupabaseConfigured) {
       if (userId) {
-        previewStore.updateProjectOutline(context.project.id, outline);
+        previewStore.updateProjectOutline(context.project.id, outline, userId);
       }
       return;
     }
@@ -922,7 +1338,11 @@ Berikan maksimal 5 temuan paling berdampak dalam bahasa Indonesia.`;
     const parts = lastSection.section_number.split('.');
     const lastNum = parseInt(parts[parts.length - 1], 10);
     if (Number.isNaN(lastNum)) return '1';
-    parts[parts.length - 1] = Math.min(11, lastNum + 1).toString();
+    let nextNum = Math.min(11, lastNum + 1);
+    if (nextNum === 6 && !context.project.has_ai_features) {
+      nextNum = 7;
+    }
+    parts[parts.length - 1] = nextNum.toString();
     return parts.join('.');
   }
 
@@ -931,12 +1351,20 @@ Berikan maksimal 5 temuan paling berdampak dalam bahasa Indonesia.`;
   }
 
   private extractJSON(text: string): ParsedLLMJson {
-    const jsonMatch = text.match(/\{[\s\S]*\}/);
+    const trimmed = text.trim();
+    if (!trimmed.startsWith('{') && !trimmed.startsWith('```json')) {
+      return { payload: { content_markdown: text } };
+    }
+    const jsonMatch = trimmed.match(/\{[\s\S]*\}/);
     if (!jsonMatch) {
       return { payload: { content_markdown: text } };
     }
     try {
-      return JSON.parse(jsonMatch[0]) as ParsedLLMJson;
+      const parsed = JSON.parse(jsonMatch[0]) as ParsedLLMJson;
+      if (parsed && (parsed.action || parsed.payload)) {
+        return parsed;
+      }
+      return { payload: { content_markdown: text } };
     } catch {
       return { payload: { content_markdown: text } };
     }
@@ -954,10 +1382,16 @@ Berikan maksimal 5 temuan paling berdampak dalam bahasa Indonesia.`;
 
   private cleanConversationalFiller(content: string): string {
     if (!content) return '';
+    let cleaned = content.trim();
+    const outerFenceMatch = cleaned.match(/^```(?:markdown|md)?\s*\n([\s\S]*?)\n```\s*$/i);
+    if (outerFenceMatch) {
+      cleaned = outerFenceMatch[1].trim();
+    }
     const pattern1 =
       /(?:\n\s*(?:---|___|\*\*\*)\s*)?\n\s*(?:\*\*|### )?(?:Langkah Selanjutnya|Next Steps?|Sebagai langkah selanjutnya|Langkah berikutnya)(?:\*\*|:)?[\s\S]*$/i;
     const pattern2 =
       /(?:\n\s*(?:---|___|\*\*\*)\s*)?\n\s*[^\n]*(?:telah selesai|sudah selesai|berhasil dibuat)[^\n]*(?:Apakah kita|Shall we|Lanjut|Lanjutkan)[\s\S]*$/i;
-    return content.replace(pattern1, '').replace(pattern2, '').trim();
+    const pattern3 = /\n*[^\n]*Bab \d+ sudah selesai[^\n]*lanjut susun bab berikutnya\.?[^\n]*$/i;
+    return cleaned.replace(pattern1, '').replace(pattern2, '').replace(pattern3, '').trim();
   }
 }

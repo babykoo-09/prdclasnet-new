@@ -29,7 +29,6 @@ export async function POST(request: NextRequest) {
     }
 
     if (!isSupabaseConfigured) {
-      previewStore.seedStarterProjectsForUser(user.id);
       if (!previewStore.getProject(parsed.data.projectId, user.id)) {
         return NextResponse.json({ error: 'Project not found' }, { status: 404 });
       }

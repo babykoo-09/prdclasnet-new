@@ -15,7 +15,6 @@ export async function GET(request: NextRequest) {
 
   let projectCount = 0;
   if (!isSupabaseConfigured) {
-    previewStore.seedStarterProjectsForUser(user.id);
     projectCount = previewStore.listProjects(user.id).length;
   } else {
     try {
@@ -34,7 +33,6 @@ export async function GET(request: NextRequest) {
   const quota = canCreateProjectForPlan({
     currentProjectCount: projectCount,
     plan: user.plan,
-    isTemporary: user.isTemporary,
   });
 
   return NextResponse.json({
@@ -43,7 +41,6 @@ export async function GET(request: NextRequest) {
       id: user.id,
       email: user.email,
       name: user.name,
-      isTemporary: user.isTemporary,
       plan: user.plan,
       planName: PLAN_CATALOG[user.plan].name,
       mode: user.mode,

@@ -6,20 +6,18 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   authenticateLocalUser,
   createLocalPasswordReset,
-  createTemporaryLocalUser,
   deleteLocalUserAccount,
   isHttpsRequest,
   registerLocalUser,
   resetLocalUserPassword,
   signSessionToken,
-  upgradeTemporaryLocalUser,
   verifyMutationOrigin,
   verifySessionToken,
 } from '@/lib/auth/local-auth';
 import { resetLocalDbCacheForTests } from '@/lib/persistence/local-db';
 import { previewStore } from '@/lib/supabase/preview-store';
 
-describe('Persistent Local DB, Auth & Proxy Headers', () => {
+describe('Persistent Local DB, Auth & Multi-User Isolation', () => {
   let tmpDir = '';
 
   beforeEach(() => {
@@ -64,43 +62,67 @@ describe('Persistent Local DB, Auth & Proxy Headers', () => {
     expect(verifySessionToken(token)?.email).toBe('raka@example.com');
   });
 
-  it('upgrades a temporary user to permanent while preserving all PRD projects', () => {
-    const { user: tempUser } = createTemporaryLocalUser();
-    expect(tempUser.isTemporary).toBe(true);
+  it('starts new users with zero demo projects and strictly isolates projects across users', () => {
+    const userA = registerLocalUser({
+      name: 'Pemilik A',
+      email: 'a@clasnet.id',
+      password: 'password123',
+    }).user!;
 
-    previewStore.seedStarterProjectsForUser(tempUser.id);
-    const custom = previewStore.createProject(
+    const userB = registerLocalUser({
+      name: 'Pemilik B',
+      email: 'b@clasnet.id',
+      password: 'password123',
+    }).user!;
+
+    // Neither user receives seeded demo projects
+    expect(previewStore.listProjects(userA.id)).toHaveLength(0);
+    expect(previewStore.listProjects(userB.id)).toHaveLength(0);
+
+    const projectA = previewStore.createProject(
       {
-        name: 'Proyek Tamu Penting',
-        description: 'Harus tetap ada setelah upgrade akun',
+        name: 'Proyek Rahasia A',
+        description: 'Hanya milik User A',
         domain: 'web_saas',
         has_ai_features: true,
       },
-      tempUser.id
+      userA.id
+    );
+    previewStore.upsertSection(
+      projectA.id,
+      '1',
+      { title: 'Executive Summary', content_markdown: '<h1>Rahasia A</h1>' },
+      userA.id
     );
 
-    const upgraded = upgradeTemporaryLocalUser({
-      userId: tempUser.id,
-      name: 'Pemilik Permanen',
-      email: 'pemilik@clasnet.id',
-      password: 'secret-password-99',
-    });
-    expect(upgraded.user?.isTemporary).toBe(false);
-    expect(upgraded.user?.email).toBe('pemilik@clasnet.id');
-
-    resetLocalDbCacheForTests();
-    const ownedProjects = previewStore.listProjects(tempUser.id);
-    expect(ownedProjects.some((p) => p.id === custom.id)).toBe(true);
+    // User B still sees 0 projects and cannot read/modify User A's project
+    expect(previewStore.listProjects(userB.id)).toHaveLength(0);
+    expect(previewStore.getProject(projectA.id, userB.id)).toBeNull();
+    expect(previewStore.listSections(projectA.id, userB.id)).toBeNull();
+    expect(previewStore.getSection(projectA.id, '1', userB.id)).toBeNull();
+    expect(previewStore.listMessages(projectA.id, userB.id)).toBeNull();
+    expect(previewStore.deleteProject(projectA.id, userB.id)).toBe(false);
+    expect(previewStore.getProject(projectA.id, userA.id)).not.toBeNull();
   });
 
-  it('supports password reset tokens and cascading account deletion', () => {
+  it('supports password reset tokens, cascading account deletion, and invalidates deleted session tokens', () => {
     const reg = registerLocalUser({
       name: 'Sinta',
       email: 'sinta@clasnet.id',
       password: 'old-password',
     });
     const userId = reg.user!.id;
-    previewStore.seedStarterProjectsForUser(userId);
+    const token = signSessionToken(reg.user!);
+    expect(verifySessionToken(token)?.id).toBe(userId);
+
+    previewStore.createProject(
+      {
+        name: 'Proyek Sinta',
+        domain: 'web_saas',
+        has_ai_features: false,
+      },
+      userId
+    );
 
     const resetReq = createLocalPasswordReset('sinta@clasnet.id');
     expect(resetReq.resetToken).toBeTruthy();
@@ -121,6 +143,8 @@ describe('Persistent Local DB, Auth & Proxy Headers', () => {
     const deleted = deleteLocalUserAccount(userId);
     expect(deleted).toBe(true);
     expect(previewStore.listProjects(userId)).toHaveLength(0);
+    // Token signed for a deleted user must no longer authenticate
+    expect(verifySessionToken(token)).toBeNull();
   });
 
   it('detects HTTPS and allows reverse-proxied AI Studio run.app mutations safely', () => {

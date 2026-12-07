@@ -47,7 +47,7 @@ export default function ProjectLayout({
 }) {
   const { id } = React.use(params);
   const { isAiSidebarOpen, isSectionNavOpen, toggleAiSidebar } = useEditorStore();
-  const { data: project } = useProject(id);
+  const { data: project, isLoading: projectLoading, isError: projectError } = useProject(id);
   const { data: sections = [] } = useSections(id);
 
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
@@ -57,6 +57,14 @@ export default function ProjectLayout({
   const toggleSectionNav = () => {
     useEditorStore.setState((s) => ({ isSectionNavOpen: !s.isSectionNavOpen }));
   };
+
+  if (projectError || (!projectLoading && !project)) {
+    return (
+      <div className="flex-1 overflow-y-auto bg-papaya_whip-900 px-4 py-8">
+        <div className="mx-auto max-w-4xl">{children}</div>
+      </div>
+    );
+  }
 
   const handleExportMarkdown = () => {
     if (!project) return;

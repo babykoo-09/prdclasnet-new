@@ -58,7 +58,6 @@ async function resolveProjectIdForSupabase(
 }
 
 function resolveLocalProjectId(idOrPrdId: string, userId: string): string | null {
-  previewStore.seedStarterProjectsForUser(userId);
   if (previewStore.getProject(idOrPrdId, userId)) {
     return idOrPrdId;
   }

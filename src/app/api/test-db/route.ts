@@ -14,13 +14,12 @@ export async function GET(request: NextRequest) {
     }
 
     if (!isSupabaseConfigured) {
-      previewStore.seedStarterProjectsForUser(user.id);
       const projects = previewStore.listProjects(user.id);
       return NextResponse.json({
         success: true,
         mode: 'local',
         projectsCount: projects.length,
-        user: { id: user.id, email: user.email, isTemporary: user.isTemporary },
+        user: { id: user.id, email: user.email },
       });
     }
 

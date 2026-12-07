@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
+import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { ArrowLeft, CheckCircle2, Eye, EyeOff, FileText, GitBranch } from 'lucide-react';
 
@@ -29,6 +30,7 @@ export default function RegisterPage() {
   const [verificationSent, setVerificationSent] = useState(false);
   const [error, setError] = useState('');
   const router = useRouter();
+  const queryClient = useQueryClient();
   const supabase = createClient();
 
   const handleRegister = async (e: React.FormEvent) => {
@@ -83,8 +85,10 @@ export default function RegisterPage() {
         return;
       }
 
+      queryClient.clear();
       toast.success(data.message || 'Akun berhasil dibuat!');
       router.replace(getSafeRedirectPath(data.redirectTo));
+      router.refresh();
     } catch {
       setError('Gagal terhubung ke server pendaftaran.');
       setLoading(false);

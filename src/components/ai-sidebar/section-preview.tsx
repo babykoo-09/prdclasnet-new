@@ -155,7 +155,7 @@ export function SectionPreview({
             </Button>
           </div>
 
-          {onGenerateNext && (
+          {onGenerateNext && parseInt(sectionNumber, 10) < 11 && (
             <Button
               type="button"
               variant="secondary"

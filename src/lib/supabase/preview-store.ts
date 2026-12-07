@@ -16,112 +16,6 @@ export type PreviewMessage = StoredMessage;
 export type PreviewCritique = StoredCritique;
 export type PreviewCritiqueIssue = CritiqueIssue;
 
-function buildStarterProjectsForUser(userId: string): {
-  projects: PreviewProject[];
-  sections: Record<string, Record<string, PreviewSection>>;
-  messages: Record<string, PreviewMessage[]>;
-} {
-  const suffix = userId.replace(/[^a-zA-Z0-9]/g, '').slice(-8) || 'local';
-  const kopiId = `demo-kasir-kopi-${suffix}`;
-
-  const projects: PreviewProject[] = [
-    {
-      id: kopiId,
-      owner_id: userId,
-      name: 'KopiPos — Aplikasi Kasir & Inventori Kedai Kopi',
-      description:
-        'Sistem POS ringan berbasis tablet dengan sinkronisasi stok bahan baku otomatis dan laporan margin harian untuk kedai kopi multi-cabang.',
-      domain: 'web_saas',
-      has_ai_features: true,
-      status: 'active',
-      created_at: '2026-11-18T08:00:00.000Z',
-      updated_at: '2026-12-03T14:20:00.000Z',
-      prd_documents: [{ id: `prd-${kopiId}`, prd_sections: [{ count: 4 }] }],
-    },
-  ];
-
-  const sections: Record<string, Record<string, PreviewSection>> = {
-    [kopiId]: {
-      '1': {
-        id: `sec-${kopiId}-1`,
-        prd_id: `prd-${kopiId}`,
-        section_number: '1',
-        title: 'Executive Summary',
-        status: 'draft',
-        updated_at: '2026-12-03T14:20:00.000Z',
-        content_markdown: `<h1>1. Executive Summary</h1>
-<p><strong>KopiPos</strong> adalah platform Point-of-Sale (POS) dan manajemen inventori bahan baku yang dirancang khusus untuk kedai kopi independen dengan 1 hingga 10 cabang.</p>
-<h2>Latar Belakang Masalah</h2>
-<p>Sebagian besar aplikasi kasir generik hanya mencatat transaksi penjualan tanpa menghitung pemakaian gramasi biji kopi, susu, dan sirup per varian resep. Akibatnya, pemilik kedai baru menyadari kebocoran stok di akhir bulan.</p>
-<h2>Target Utama Rilis V1</h2>
-<ul>
-  <li>Memangkas waktu rekap stok harian dari 45 menit menjadi di bawah 5 menit.</li>
-  <li>Mendukung transaksi offline-first saat koneksi Wi-Fi kedai terputus.</li>
-  <li>Menyediakan prediksi kebutuhan restock mingguan berbasis tren penjualan.</li>
-</ul>`,
-      },
-      '2': {
-        id: `sec-${kopiId}-2`,
-        prd_id: `prd-${kopiId}`,
-        section_number: '2',
-        title: 'Goals & Scope',
-        status: 'draft',
-        updated_at: '2026-12-03T13:10:00.000Z',
-        content_markdown: `<h1>2. Goals & Scope</h1>
-<h2>Metrik Keberhasilan (Success Metrics)</h2>
-<table>
-  <thead>
-    <tr><th>Metrik</th><th>Target 90 Hari</th><th>Cara Pengukuran</th></tr>
-  </thead>
-  <tbody>
-    <tr><td>Kecepatan Checkout</td><td>&lt; 8 detik per pesanan</td><td>Log timestamp kasir</td></tr>
-    <tr><td>Akurasi Selisih Stok</td><td>&lt; 2% per bulan</td><td>Selisih stok opname vs sistem</td></tr>
-  </tbody>
-</table>`,
-      },
-      '3': {
-        id: `sec-${kopiId}-3`,
-        prd_id: `prd-${kopiId}`,
-        section_number: '3',
-        title: 'Target Users',
-        status: 'draft',
-        updated_at: '2026-12-03T12:00:00.000Z',
-        content_markdown: `<h1>3. Target Users</h1><ul><li><strong>Barista / Kasir:</strong> Membutuhkan antarmuka sentuh besar dan pemilihan modifier es/gula dalam 1 ketukan.</li><li><strong>Pemilik Kedai:</strong> Memantau margin kotor real-time dan notifikasi stok kritis dari ponsel.</li></ul>`,
-      },
-      '4': {
-        id: `sec-${kopiId}-4`,
-        prd_id: `prd-${kopiId}`,
-        section_number: '4',
-        title: 'Functional Requirements',
-        status: 'draft',
-        updated_at: '2026-12-03T11:30:00.000Z',
-        content_markdown: `<h1>4. Functional Requirements (BDD)</h1><p><strong>Skenario: Pemotongan Stok Otomatis saat Pembayaran</strong></p><ul><li><strong>Given</strong> kasir memilih 1 Es Kopi Susu Gula Aren</li><li><strong>When</strong> pembayaran QRIS dikonfirmasi lunas</li><li><strong>Then</strong> stok Espresso (-18g), Susu (-150ml), dan Gula Aren (-20ml) otomatis berkurang.</li></ul>`,
-      },
-    },
-  };
-
-  const messages: Record<string, PreviewMessage[]> = {
-    [kopiId]: [
-      {
-        id: `msg-${kopiId}-1`,
-        role: 'user',
-        content:
-          'Saya ingin membuat aplikasi kasir kedai kopi yang langsung memotong stok gramasi bahan baku per resep.',
-        created_at: '2026-12-03T10:00:00.000Z',
-      },
-      {
-        id: `msg-${kopiId}-2`,
-        role: 'assistant',
-        content:
-          'Ide yang sangat solid. Saya telah menyusun draf awal Bab 1 hingga Bab 4 untuk KopiPos. Anda dapat langsung menyunting dokumen di panel tengah atau meminta saya membuat Bab 5 (UX & User Flows).',
-        created_at: '2026-12-03T10:01:00.000Z',
-      },
-    ],
-  };
-
-  return { projects, sections, messages };
-}
-
 function hydrateProjectCounts(
   project: PreviewProject,
   sectionsMap: Record<string, Record<string, PreviewSection>>
@@ -175,43 +69,8 @@ function appendVersionSnapshot(
 }
 
 export const previewStore = {
-  seedStarterProjectsForUser(userId: string): void {
-    const db = readLocalDb();
-    if (db.seededUsers.includes(userId)) {
-      return;
-    }
-
-    mutateLocalDb((state) => {
-      if (state.seededUsers.includes(userId)) return;
-      const existingForUser = state.projects.some((p) => p.owner_id === userId);
-      if (existingForUser) {
-        state.seededUsers.push(userId);
-        return;
-      }
-
-      const seeded = buildStarterProjectsForUser(userId);
-      state.projects.push(...seeded.projects);
-      Object.assign(state.sections, seeded.sections);
-      Object.assign(state.messages, seeded.messages);
-
-      for (const proj of seeded.projects) {
-        const secMap = seeded.sections[proj.id] || {};
-        for (const sec of Object.values(secMap)) {
-          appendVersionSnapshot(
-            state.sectionVersions,
-            proj.id,
-            sec,
-            'ai_generate',
-            'Draf starter workspace'
-          );
-        }
-      }
-
-      state.seededUsers.push(userId);
-    });
-  },
-
   listProjects(userId: string): PreviewProject[] {
+    if (!userId) return [];
     const db = readLocalDb();
     return db.projects
       .filter((p) => p.owner_id === userId)
@@ -220,13 +79,8 @@ export const previewStore = {
   },
 
   getProject(id: string, userId: string): PreviewProject | null {
+    if (!userId) return null;
     return this.listProjects(userId).find((p) => p.id === id) || null;
-  },
-
-  getProjectByIdUnchecked(id: string): PreviewProject | null {
-    const db = readLocalDb();
-    const project = db.projects.find((p) => p.id === id);
-    return project ? hydrateProjectCounts(project, db.sections) : null;
   },
 
   updateProject(
@@ -234,6 +88,7 @@ export const previewStore = {
     userId: string,
     patch: Partial<Pick<PreviewProject, 'name' | 'description' | 'domain' | 'has_ai_features'>>
   ): PreviewProject | null {
+    if (!userId) return null;
     return mutateLocalDb((db) => {
       const project = db.projects.find((p) => p.id === id && p.owner_id === userId);
       if (!project) return null;
@@ -256,10 +111,12 @@ export const previewStore = {
 
   updateProjectOutline(
     id: string,
-    outline: Array<{ section: string; title: string; subsections: string[] }>
+    outline: Array<{ section: string; title: string; subsections: string[] }>,
+    userId: string
   ): void {
+    if (!userId) return;
     mutateLocalDb((db) => {
-      const project = db.projects.find((p) => p.id === id);
+      const project = db.projects.find((p) => p.id === id && p.owner_id === userId);
       if (!project) return;
       project.outline = outline;
       project.updated_at = new Date().toISOString();
@@ -310,18 +167,15 @@ export const previewStore = {
   },
 
   listSections(projectId: string, userId: string): PreviewSection[] | null {
+    if (!userId) return null;
     const db = readLocalDb();
     const project = db.projects.find((p) => p.id === projectId && p.owner_id === userId);
     if (!project) return null;
     return Object.values(db.sections[projectId] || {});
   },
 
-  listSectionsUnchecked(projectId: string): PreviewSection[] {
-    const db = readLocalDb();
-    return Object.values(db.sections[projectId] || {});
-  },
-
   getSection(projectId: string, sectionNumber: string, userId: string): PreviewSection | null {
+    if (!userId) return null;
     const db = readLocalDb();
     const project = db.projects.find((p) => p.id === projectId && p.owner_id === userId);
     if (!project) return null;
@@ -434,14 +288,10 @@ export const previewStore = {
   },
 
   listMessages(projectId: string, userId: string): PreviewMessage[] | null {
+    if (!userId) return null;
     const db = readLocalDb();
     const project = db.projects.find((p) => p.id === projectId && p.owner_id === userId);
     if (!project) return null;
-    return db.messages[projectId] || [];
-  },
-
-  listMessagesUnchecked(projectId: string): PreviewMessage[] {
-    const db = readLocalDb();
     return db.messages[projectId] || [];
   },
 

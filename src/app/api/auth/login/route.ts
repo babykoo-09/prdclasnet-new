@@ -68,7 +68,6 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    previewStore.seedStarterProjectsForUser(result.user.id);
     const projects = previewStore.listProjects(result.user.id);
     const redirectTo = projects.length > 0 ? `/projects/${projects[0].id}` : '/projects';
 

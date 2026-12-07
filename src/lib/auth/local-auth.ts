@@ -17,7 +17,6 @@ export interface SessionUser {
   id: string;
   email: string;
   name: string;
-  isTemporary: boolean;
   plan: PlanTier;
 }
 
@@ -60,7 +59,6 @@ function toSessionUser(record: StoredLocalUser): SessionUser {
     id: record.id,
     email: record.email,
     name: record.name,
-    isTemporary: Boolean(record.isTemporary),
     plan: normalizePlanTier(record.plan),
   };
 }
@@ -70,7 +68,6 @@ export function signSessionToken(user: SessionUser): string {
     id: user.id,
     email: user.email,
     name: user.name,
-    isTemporary: user.isTemporary,
     plan: normalizePlanTier(user.plan),
     exp: Date.now() + SESSION_TTL_MS,
   };
@@ -109,17 +106,11 @@ export function verifySessionToken(token: string | undefined | null): SessionUse
     if (!decoded.id || !decoded.email) return null;
 
     const dbUser = readLocalDb().users.find((u) => u.id === decoded.id);
-    if (dbUser) {
-      return toSessionUser(dbUser);
+    if (!dbUser || dbUser.isTemporary) {
+      return null;
     }
 
-    return {
-      id: decoded.id,
-      email: decoded.email,
-      name: decoded.name || decoded.email.split('@')[0],
-      isTemporary: Boolean(decoded.isTemporary),
-      plan: normalizePlanTier(decoded.plan),
-    };
+    return toSessionUser(dbUser);
   } catch {
     return null;
   }
@@ -127,7 +118,8 @@ export function verifySessionToken(token: string | undefined | null): SessionUse
 
 export function getLocalUserById(userId: string): SessionUser | null {
   const found = readLocalDb().users.find((u) => u.id === userId);
-  return found ? toSessionUser(found) : null;
+  if (!found || found.isTemporary) return null;
+  return toSessionUser(found);
 }
 
 export function registerLocalUser(input: {
@@ -170,76 +162,11 @@ export function authenticateLocalUser(input: {
   const email = normalizeEmail(input.email);
   const record = readLocalDb().users.find((u) => u.email === email);
 
-  if (!record || !verifyPassword(input.password, record.passwordHash)) {
+  if (!record || record.isTemporary || !verifyPassword(input.password, record.passwordHash)) {
     return { error: 'Email atau kata sandi tidak valid.' };
   }
 
   return { user: toSessionUser(record) };
-}
-
-export function createTemporaryLocalUser(): {
-  user: SessionUser;
-  temporaryPassword: string;
-} {
-  const suffix = crypto.randomBytes(3).toString('hex');
-  const email = `tamu-${suffix}@clasnet.local`;
-  const temporaryPassword = `Tmp-${crypto.randomBytes(6).toString('base64url')}`;
-  const now = new Date().toISOString();
-
-  const record: StoredLocalUser = {
-    id: `tmp-${crypto.randomUUID()}`,
-    email,
-    name: `Tamu Workspace (${suffix})`,
-    passwordHash: hashPassword(temporaryPassword),
-    isTemporary: true,
-    plan: 'free',
-    createdAt: now,
-    updatedAt: now,
-  };
-
-  mutateLocalDb((db) => {
-    db.users.push(record);
-  });
-
-  return {
-    user: toSessionUser(record),
-    temporaryPassword,
-  };
-}
-
-export function upgradeTemporaryLocalUser(input: {
-  userId: string;
-  name?: string;
-  email: string;
-  password: string;
-}): { user?: SessionUser; error?: string; status?: number } {
-  const email = normalizeEmail(input.email);
-
-  return mutateLocalDb((db) => {
-    const target = db.users.find((u) => u.id === input.userId);
-    if (!target) {
-      return { error: 'Akun tidak ditemukan.', status: 404 };
-    }
-    if (!target.isTemporary) {
-      return { error: 'Akun ini sudah berstatus permanen.', status: 400 };
-    }
-
-    const conflict = db.users.find((u) => u.email === email && u.id !== input.userId);
-    if (conflict) {
-      return {
-        error: 'Email tersebut sudah digunakan oleh akun lain.',
-        status: 409,
-      };
-    }
-
-    target.email = email;
-    target.name = input.name?.trim() || email.split('@')[0];
-    target.passwordHash = hashPassword(input.password);
-    target.isTemporary = false;
-    target.updatedAt = new Date().toISOString();
-
-    return { user: toSessionUser(target) };
-  });
 }
 
 export function updateLocalUserProfile(input: {
@@ -269,7 +196,7 @@ export function changeLocalUserPassword(input: {
       return { error: 'Akun tidak ditemukan.', status: 404 };
     }
 
-    if (!target.isTemporary && !verifyPassword(input.currentPassword, target.passwordHash)) {
+    if (!verifyPassword(input.currentPassword, target.passwordHash)) {
       return { error: 'Kata sandi saat ini tidak sesuai.', status: 400 };
     }
 

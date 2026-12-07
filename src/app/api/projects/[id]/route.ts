@@ -28,7 +28,6 @@ export async function GET(
 
     const { id } = await params;
     if (!isSupabaseConfigured) {
-      previewStore.seedStarterProjectsForUser(user.id);
       const project = previewStore.getProject(id, user.id);
       if (!project) return NextResponse.json({ error: 'Project not found' }, { status: 404 });
       return NextResponse.json(project);
@@ -104,11 +103,15 @@ export async function PATCH(
       .update(updateData)
       .eq('id', id)
       .eq('owner_id', user.id)
+      .is('deleted_at', null)
       .select()
-      .single();
+      .maybeSingle();
 
     if (error) {
       return NextResponse.json({ error: error.message }, { status: 500 });
+    }
+    if (!project) {
+      return NextResponse.json({ error: 'Project not found' }, { status: 404 });
     }
 
     return NextResponse.json(project);
@@ -140,14 +143,20 @@ export async function DELETE(
     }
 
     const supabase = await createClient();
-    const { error } = await supabase
+    const { data: deletedProject, error } = await supabase
       .from('projects')
       .update({ deleted_at: new Date().toISOString() })
       .eq('id', id)
-      .eq('owner_id', user.id);
+      .eq('owner_id', user.id)
+      .is('deleted_at', null)
+      .select('id')
+      .maybeSingle();
 
     if (error) {
       return NextResponse.json({ error: error.message }, { status: 500 });
+    }
+    if (!deletedProject) {
+      return NextResponse.json({ error: 'Project not found' }, { status: 404 });
     }
 
     return NextResponse.json({ success: true });

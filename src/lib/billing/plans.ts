@@ -12,8 +12,6 @@ export interface PlanDefinition {
   features: string[];
 }
 
-export const TEMP_ACCOUNT_MAX_PROJECTS = 3;
-
 export const PLAN_CATALOG: Record<PlanTier, PlanDefinition> = {
   free: {
     id: 'free',
@@ -96,24 +94,20 @@ export function normalizePlanTier(plan?: string | null): PlanTier {
   return 'free';
 }
 
-export function getPlanQuotaLimit(plan: PlanTier, isTemporary = false): number {
-  if (isTemporary) {
-    return Math.max(TEMP_ACCOUNT_MAX_PROJECTS, PLAN_CATALOG[plan].maxProjects);
-  }
+export function getPlanQuotaLimit(plan: PlanTier): number {
   return PLAN_CATALOG[plan].maxProjects;
 }
 
 export function canCreateProjectForPlan(input: {
   currentProjectCount: number;
   plan: PlanTier;
-  isTemporary?: boolean;
 }): {
   allowed: boolean;
   limit: number;
   remaining: number;
   plan: PlanTier;
 } {
-  const limit = getPlanQuotaLimit(input.plan, Boolean(input.isTemporary));
+  const limit = getPlanQuotaLimit(input.plan);
   const remaining = Math.max(0, limit - input.currentProjectCount);
   return {
     allowed: input.currentProjectCount < limit,

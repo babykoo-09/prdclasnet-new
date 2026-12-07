@@ -3,7 +3,8 @@
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { LogOut, Settings, UserCheck } from 'lucide-react';
+import { useQueryClient } from '@tanstack/react-query';
+import { LogOut, Settings } from 'lucide-react';
 import { toast } from 'sonner';
 import {
   AccountSettingsDialog,
@@ -13,11 +14,12 @@ import { PLAN_CATALOG } from '@/lib/billing/plans';
 
 export function DashboardHeaderControls({ user }: { user: AccountSummaryUser }) {
   const router = useRouter();
+  const queryClient = useQueryClient();
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [initialTab, setInitialTab] = useState<'profile' | 'upgrade' | 'security'>('profile');
+  const [initialTab, setInitialTab] = useState<'profile' | 'security'>('profile');
   const [loggingOut, setLoggingOut] = useState(false);
 
-  const openTab = (tab: 'profile' | 'upgrade' | 'security') => {
+  const openTab = (tab: 'profile' | 'security') => {
     setInitialTab(tab);
     setSettingsOpen(true);
   };
@@ -32,8 +34,10 @@ export function DashboardHeaderControls({ user }: { user: AccountSummaryUser }) 
           'X-Requested-With': 'XMLHttpRequest',
         },
       });
+      queryClient.clear();
       toast.success('Anda telah keluar dari workspace.');
       router.replace('/login');
+      router.refresh();
     } catch {
       toast.error('Gagal memproses keluar.');
       setLoggingOut(false);
@@ -43,24 +47,12 @@ export function DashboardHeaderControls({ user }: { user: AccountSummaryUser }) 
   return (
     <>
       <div className="flex items-center gap-2.5 min-w-0">
-        {user.isTemporary ? (
-          <button
-            type="button"
-            onClick={() => openTab('upgrade')}
-            className="hidden md:inline-flex items-center gap-1.5 border-2 border-brick_red bg-brick_red px-2.5 py-1 text-[10px] font-bold uppercase tracking-[0.08em] text-papaya_whip-900 hover:bg-molten_lava transition-colors cursor-pointer shrink-0"
-            title="Klik untuk mengubah akun sementara menjadi akun permanen"
-          >
-            <UserCheck className="h-3 w-3" />
-            Simpan Akun
-          </button>
-        ) : (
-          <Link
-            href="/pricing"
-            className="hidden md:inline-flex items-center border-2 border-steel_blue-500/70 px-2 py-0.5 text-[10px] font-bold uppercase tracking-[0.08em] text-papaya_whip-400 hover:border-papaya_whip-900 transition-colors shrink-0"
-          >
-            {PLAN_CATALOG[user.plan].name}
-          </Link>
-        )}
+        <Link
+          href="/pricing"
+          className="hidden md:inline-flex items-center border-2 border-steel_blue-500/70 px-2 py-0.5 text-[10px] font-bold uppercase tracking-[0.08em] text-papaya_whip-400 hover:border-papaya_whip-900 transition-colors shrink-0"
+        >
+          {PLAN_CATALOG[user.plan].name}
+        </Link>
 
         <span className="hidden sm:inline font-mono text-xs text-steel_blue-800 truncate max-w-[200px]">
           {user.email}

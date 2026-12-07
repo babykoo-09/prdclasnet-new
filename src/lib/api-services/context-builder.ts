@@ -69,19 +69,21 @@ interface SupabasePrdRow {
 
 export async function buildProjectContext(
   projectId: string,
-  userId?: string
+  userId: string
 ): Promise<ProjectContext> {
+  if (!userId) {
+    throw new Error('Unauthorized');
+  }
+
   if (!isSupabaseConfigured) {
-    const project = userId
-      ? previewStore.getProject(projectId, userId)
-      : previewStore.getProjectByIdUnchecked(projectId);
+    const project = previewStore.getProject(projectId, userId);
 
     if (!project) {
       throw new Error(`Project ${projectId} not found`);
     }
 
-    const rawSections = previewStore.listSectionsUnchecked(projectId);
-    const rawMessages = previewStore.listMessagesUnchecked(projectId);
+    const rawSections = previewStore.listSections(projectId, userId) || [];
+    const rawMessages = previewStore.listMessages(projectId, userId) || [];
 
     return {
       project: {
@@ -102,14 +104,20 @@ export async function buildProjectContext(
       },
       sections: rawSections
         .sort((a, b) => (parseInt(a.section_number, 10) || 0) - (parseInt(b.section_number, 10) || 0))
-        .map((s) => ({
-          section_number: s.section_number,
-          title: s.title,
-          summary: null,
-          status: s.status,
-          content_preview: s.content_markdown.slice(0, 600),
-          content_markdown: s.content_markdown,
-        })),
+        .map((s) => {
+          const cleanText = s.content_markdown
+            .replace(/<[^>]+>/g, ' ')
+            .replace(/\s+/g, ' ')
+            .trim();
+          return {
+            section_number: s.section_number,
+            title: s.title,
+            summary: null,
+            status: s.status,
+            content_preview: cleanText.slice(0, 1200),
+            content_markdown: s.content_markdown,
+          };
+        }),
       recentMessages: rawMessages.slice(-10).map((m) => ({
         role: m.role,
         content: m.content,
@@ -119,7 +127,7 @@ export async function buildProjectContext(
 
   const supabase = await createClient();
 
-  let query = supabase
+  const query = supabase
     .from('projects')
     .select(`
       id,
@@ -153,11 +161,8 @@ export async function buildProjectContext(
       )
     `)
     .eq('id', projectId)
+    .eq('owner_id', userId)
     .is('deleted_at', null);
-
-  if (userId) {
-    query = query.eq('owner_id', userId);
-  }
 
   const { data: contextData, error } = await query.maybeSingle();
 
@@ -181,14 +186,20 @@ export async function buildProjectContext(
 
   const sections = prdSectionsArray
     .sort((a, b) => (parseInt(a.section_number, 10) || 0) - (parseInt(b.section_number, 10) || 0))
-    .map((s) => ({
-      section_number: s.section_number,
-      title: s.title,
-      summary: s.summary,
-      status: s.status,
-      content_preview: s.content_markdown?.substring(0, 600) || '',
-      content_markdown: s.content_markdown || '',
-    }));
+    .map((s) => {
+      const cleanText = (s.content_markdown || '')
+        .replace(/<[^>]+>/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+      return {
+        section_number: s.section_number,
+        title: s.title,
+        summary: s.summary,
+        status: s.status,
+        content_preview: cleanText.substring(0, 1200),
+        content_markdown: s.content_markdown || '',
+      };
+    });
 
   const convArray: SupabaseConversationRow[] = Array.isArray(contextData.conversations)
     ? (contextData.conversations as SupabaseConversationRow[])
@@ -260,7 +271,7 @@ ${JSON.stringify(context.prd.outline, null, 2)}
       .map(
         (s) =>
           `- Section ${s.section_number} (${s.status}): ${s.title}\n  ${
-            s.summary || s.content_preview || '[Belum ada ringkasan]'
+            s.content_preview || s.summary || '[Belum ada ringkasan]'
           }`
       )
       .join('\n');
