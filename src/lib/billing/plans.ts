@@ -1,4 +1,50 @@
 export type PlanTier = 'free' | 'lite' | 'standard' | 'corporate';
+export type BankCode = 'BCA' | 'MANDIRI' | 'BRI' | 'BNI';
+
+export interface BankAccountInfo {
+  code: BankCode;
+  bankName: string;
+  accountNumber: string;
+  accountHolder: string;
+  branch: string;
+}
+
+export const TRANSFER_BANKS: Record<BankCode, BankAccountInfo> = {
+  BCA: {
+    code: 'BCA',
+    bankName: 'Bank Central Asia (BCA)',
+    accountNumber: '8830 4192 0018',
+    accountHolder: 'PT Clasnet Digital Indonesia',
+    branch: 'KCU Jakarta Sudirman',
+  },
+  MANDIRI: {
+    code: 'MANDIRI',
+    bankName: 'Bank Mandiri',
+    accountNumber: '124 00 9821 4450',
+    accountHolder: 'PT Clasnet Digital Indonesia',
+    branch: 'KC Jakarta Gatot Subroto',
+  },
+  BRI: {
+    code: 'BRI',
+    bankName: 'Bank Rakyat Indonesia (BRI)',
+    accountNumber: '0341 01 004829 30 7',
+    accountHolder: 'PT Clasnet Digital Indonesia',
+    branch: 'KC Jakarta Veteran',
+  },
+  BNI: {
+    code: 'BNI',
+    bankName: 'Bank Negara Indonesia (BNI)',
+    accountNumber: '0918 4472 10',
+    accountHolder: 'PT Clasnet Digital Indonesia',
+    branch: 'KC Senayan',
+  },
+};
+
+export const TRANSFER_BANK_LIST: BankAccountInfo[] = Object.values(TRANSFER_BANKS);
+
+export function formatIdr(amount: number): string {
+  return `Rp ${Math.max(0, Math.round(amount)).toLocaleString('id-ID')}`;
+}
 
 export interface PlanDefinition {
   id: PlanTier;
@@ -6,6 +52,8 @@ export interface PlanDefinition {
   audience: string;
   priceUsd: number;
   priceLabel: string;
+  priceIdr: number;
+  priceIdrLabel: string;
   cadence: string;
   maxProjects: number;
   highlighted: boolean;
@@ -19,6 +67,8 @@ export const PLAN_CATALOG: Record<PlanTier, PlanDefinition> = {
     audience: 'Untuk mencoba penyusunan PRD awal',
     priceUsd: 0,
     priceLabel: '$0',
+    priceIdr: 0,
+    priceIdrLabel: 'Rp 0',
     cadence: 'gratis',
     maxProjects: 2,
     highlighted: false,
@@ -35,6 +85,8 @@ export const PLAN_CATALOG: Record<PlanTier, PlanDefinition> = {
     audience: 'Untuk eksplorasi ide & proyek pribadi',
     priceUsd: 2,
     priceLabel: '$2',
+    priceIdr: 32000,
+    priceIdrLabel: 'Rp 32.000',
     cadence: 'sekali bayar',
     maxProjects: 3,
     highlighted: false,
@@ -51,6 +103,8 @@ export const PLAN_CATALOG: Record<PlanTier, PlanDefinition> = {
     audience: 'Untuk Product Manager & startup tahap awal',
     priceUsd: 10,
     priceLabel: '$10',
+    priceIdr: 160000,
+    priceIdrLabel: 'Rp 160.000',
     cadence: 'sekali bayar',
     maxProjects: 12,
     highlighted: true,
@@ -67,6 +121,8 @@ export const PLAN_CATALOG: Record<PlanTier, PlanDefinition> = {
     audience: 'Untuk agensi produk & tim engineering',
     priceUsd: 50,
     priceLabel: '$50',
+    priceIdr: 800000,
+    priceIdrLabel: 'Rp 800.000',
     cadence: 'sekali bayar',
     maxProjects: 100,
     highlighted: false,

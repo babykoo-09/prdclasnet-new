@@ -4,6 +4,7 @@ import { createClient } from '@/lib/supabase/server';
 import { isSupabaseConfigured } from '@/lib/supabase/config';
 import {
   attachSessionCookie,
+  getRequestOrigin,
   registerLocalUser,
   verifyMutationOrigin,
 } from '@/lib/auth/local-auth';
@@ -35,7 +36,7 @@ export async function POST(request: NextRequest) {
         password: parsed.data.password,
         options: {
           data: parsed.data.name ? { full_name: parsed.data.name, plan: 'free' } : { plan: 'free' },
-          emailRedirectTo: `${new URL(request.url).origin}/auth/callback`,
+          emailRedirectTo: `${getRequestOrigin(request)}/auth/callback`,
         },
       });
 

@@ -369,6 +369,44 @@ function isInternalHost(host: string | null): boolean {
   return hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '0.0.0.0';
 }
 
+function normalizeHostHeader(value: string | null): string | null {
+  if (!value) return null;
+  const candidate = value.split(',')[0]?.trim();
+  if (!candidate || !/^[a-zA-Z0-9.\-:\[\]]+$/.test(candidate)) {
+    return null;
+  }
+  const hostnameOnly = candidate.split(':')[0]?.toLowerCase();
+  if (!hostnameOnly || hostnameOnly === '0.0.0.0') {
+    return null;
+  }
+  return candidate;
+}
+
+export function getRequestOrigin(request: Request | NextRequest): string {
+  const proto = isHttpsRequest(request) ? 'https' : 'http';
+  const forwardedHost = normalizeHostHeader(request.headers.get('x-forwarded-host'));
+  const directHost = normalizeHostHeader(request.headers.get('host'));
+  const resolvedHost = forwardedHost || directHost;
+  if (resolvedHost) {
+    return `${proto}://${resolvedHost}`;
+  }
+  return new URL(request.url).origin;
+}
+
+function addHostVariants(set: Set<string>, rawHost: string | null): void {
+  if (!rawHost) return;
+  for (const part of rawHost.split(',')) {
+    const trimmed = part.trim().toLowerCase();
+    if (!trimmed) continue;
+    set.add(trimmed);
+    if (trimmed.endsWith(':80')) {
+      set.add(trimmed.slice(0, -3));
+    } else if (trimmed.endsWith(':443')) {
+      set.add(trimmed.slice(0, -4));
+    }
+  }
+}
+
 export function verifyMutationOrigin(request: Request | NextRequest): boolean {
   const method = request.method.toUpperCase();
   if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') {
@@ -381,15 +419,11 @@ export function verifyMutationOrigin(request: Request | NextRequest): boolean {
   const directHost = request.headers.get('host');
   const allowedHosts = new Set<string>();
 
-  if (forwardedHost) {
-    forwardedHost.split(',').forEach((h) => allowedHosts.add(h.trim()));
-  }
-  if (directHost) {
-    allowedHosts.add(directHost.trim());
-  }
+  addHostVariants(allowedHosts, forwardedHost);
+  addHostVariants(allowedHosts, directHost);
   if (process.env.APP_URL) {
     try {
-      allowedHosts.add(new URL(process.env.APP_URL).host);
+      addHostVariants(allowedHosts, new URL(process.env.APP_URL).host);
     } catch {
       // ignore invalid APP_URL
     }
@@ -397,7 +431,7 @@ export function verifyMutationOrigin(request: Request | NextRequest): boolean {
 
   if (origin) {
     try {
-      const originHost = new URL(origin).host;
+      const originHost = new URL(origin).host.toLowerCase();
       if (allowedHosts.has(originHost)) {
         return true;
       }
@@ -422,7 +456,7 @@ export function verifyMutationOrigin(request: Request | NextRequest): boolean {
   const referer = request.headers.get('referer');
   if (referer) {
     try {
-      const refHost = new URL(referer).host;
+      const refHost = new URL(referer).host.toLowerCase();
       if (allowedHosts.has(refHost) || isInternalHost(directHost)) {
         return true;
       }

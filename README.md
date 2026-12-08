@@ -62,11 +62,25 @@ Ikuti langkah-langkah di bawah ini untuk menjalankan proyek secara lokal:
    cp .env.example .env.local
    ```
 
-4. **Jalankan Server**
+4. **Jalankan Server (Akses Localhost maupun IP Lokal & Port)**
+   Untuk mode pengembangan (menampilkan daftar IP lokal aktif pada jaringan Anda):
    ```bash
-   npm run dev
+   npm run dev:local
    ```
-   Buka `http://localhost:3000` di *browser* Anda.
+   Untuk menggunakan port atau IP tertentu:
+   ```bash
+   npm run dev:local -- --port 8080
+   # atau mengikat IP/port tertentu:
+   npm run dev:local -- --host 192.168.1.10 --port 8080
+   ```
+   Untuk mode produksi:
+   ```bash
+   npm run build
+   npm run start:local
+   # atau dengan port khusus:
+   npm run start:local -- --port 8080
+   ```
+   Buka `http://<IP-LOKAL>:<PORT>` (misalnya `http://192.168.1.10:3000`) atau `http://localhost:3000` di *browser* Anda.
 
 ---
 

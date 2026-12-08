@@ -10,6 +10,7 @@ import {
 } from './context-builder';
 import {
   estimateTokenCount,
+  isFallbackEligibleLLMError,
   orchestratorLLM,
   sectionLLM,
 } from './llm-client';
@@ -59,7 +60,7 @@ interface ParsedCritiqueJson {
   }>;
 }
 
-const SECTION_TITLES: Record<string, string> = {
+export const SECTION_TITLES: Record<string, string> = {
   '1': 'Executive Summary',
   '2': 'Goals & Scope',
   '3': 'Target Users',
@@ -72,6 +73,42 @@ const SECTION_TITLES: Record<string, string> = {
   '10': 'Risks & Open Questions',
   '11': 'Appendix',
 };
+
+export function getExpectedChapterNumbers(hasAiFeatures: boolean): string[] {
+  const chapters = ['1', '2', '3', '4', '5'];
+  if (hasAiFeatures) chapters.push('6');
+  chapters.push('7', '8', '9', '10', '11');
+  return chapters;
+}
+
+export function stripHtmlAndMarkdown(content?: string | null): string {
+  if (!content) return '';
+  return content
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/[#*_`>|~-]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function isSectionContentMissingOrStub(content?: string | null): boolean {
+  const plain = stripHtmlAndMarkdown(content);
+  if (plain.length < 80) return true;
+  if (/belum ada draf untuk bab ini/i.test(plain)) return true;
+  return false;
+}
+
+export interface RewriteSectionsResult {
+  updatedSections: Array<{
+    sectionNumber: string;
+    title: string;
+    content_markdown: string;
+  }>;
+  provider: string;
+  model: string;
+  mode: 'llm' | 'fallback';
+  totalInputTokens: number;
+  totalOutputTokens: number;
+}
 
 export interface CritiqueRunOutput {
   overallScore: number;
@@ -169,8 +206,7 @@ export class OrchestrateService {
           }
         }
       } catch (err: unknown) {
-        const message = err instanceof Error ? err.message : '';
-        if (message.startsWith('API_KEY_MISSING')) {
+        if (isFallbackEligibleLLMError(err)) {
           const fallback = await this.buildFallbackResponse(action, context, input, userId);
           response = fallback.response;
           activeProvider = 'local-fallback';
@@ -229,31 +265,57 @@ export class OrchestrateService {
     targetSectionNumber?: string
   ): Promise<CritiqueRunOutput> {
     const startContext = formatContextForPrompt(context);
+    const expectedChapters = getExpectedChapterNumbers(context.project.has_ai_features);
+    const byNumber = new Map(context.sections.map((s) => [s.section_number, s]));
+
+    const chaptersToCheck = targetSectionNumber
+      ? expectedChapters.filter((n) => n === targetSectionNumber)
+      : expectedChapters;
+
+    const chapterStatusLines = chaptersToCheck
+      .map((num) => {
+        const sec = byNumber.get(num);
+        const title = SECTION_TITLES[num] || `Bab ${num}`;
+        const plain = stripHtmlAndMarkdown(sec?.content_markdown);
+        if (isSectionContentMissingOrStub(sec?.content_markdown)) {
+          return `- Bab ${num} (${title}): TERLEWAT / KOSONG (${plain.length} karakter)`;
+        }
+        if (plain.length < 250) {
+          return `- Bab ${num} (${title}): SINGKAT / PERLU PENDALAMAN (${plain.length} karakter)`;
+        }
+        return `- Bab ${num} (${title}): TERISI (${plain.length} karakter)`;
+      })
+      .join('\n');
+
     const fullSectionsText = context.sections
       .filter((s) => !targetSectionNumber || s.section_number === targetSectionNumber)
       .map((s) => `### Bab ${s.section_number}: ${s.title}\n${s.content_markdown}`)
       .join('\n\n');
 
+    const missingNumbers = chaptersToCheck.filter((num) =>
+      isSectionContentMissingOrStub(byNumber.get(num)?.content_markdown)
+    );
+
     const critiqueSystemPrompt = `Anda adalah Principal Product Manager & Technical Reviewer senior.
 Tugas Anda adalah meninjau dokumen PRD dan mengembalikan JSON murni (tanpa code block markdown) berisi:
 {
   "overall_score": number (0-100),
-  "summary": "ringkasan eksekutif temuan",
+  "summary": "ringkasan eksekutif temuan termasuk bab yang terlewat",
   "issues": [
     {
       "sectionNumber": "1" | "2" | ... | "11",
       "severity": "critical" | "major" | "minor",
       "category": "completeness" | "consistency" | "testability" | "risk" | "clarity",
       "title": "judul singkat temuan",
-      "description": "penjelasan masalah atau celah spesifikasi",
+      "description": "penjelasan masalah, bab terlewat, atau celah spesifikasi",
       "recommendation": "saran perbaikan konkret",
-      "suggestedContentHtml": "HTML rapi siap dimasukkan ke TipTap (h1/h2/p/ul/li/table) yang melengkapi atau memperbaiki bab tersebut"
+      "suggestedContentHtml": "HTML rapi siap dimasukkan ke TipTap (h1/h2/p/ul/li/table) yang melengkapi atau menulis ulang bab tersebut"
     }
   ]
 }
-Berikan maksimal 5 temuan paling berdampak dalam bahasa Indonesia.`;
+WAJIB periksa status seluruh bab pada <chapter_completeness_status>. Setiap bab berstatus TERLEWAT / KOSONG wajib dilaporkan sebagai temuan completeness! Berikan maksimal 8 temuan paling berdampak dalam bahasa Indonesia.`;
 
-    const critiqueUserPrompt = `${startContext}\n\n<sections_full>\n${fullSectionsText || '(Belum ada isi bab PRD)'}\n</sections_full>\n\nAnalisis kelengkapan, konsistensi ruang lingkup, metrik terukur, skenario BDD (Given/When/Then), risiko, dan kesesuaian fitur AI.`;
+    const critiqueUserPrompt = `${startContext}\n\n<chapter_completeness_status>\n${chapterStatusLines}\n</chapter_completeness_status>\n\n<sections_full>\n${fullSectionsText || '(Belum ada isi bab PRD)'}\n</sections_full>\n\nAnalisis kelengkapan seluruh bab (termasuk bab yang terlewat), konsistensi ruang lingkup, metrik terukur, skenario BDD (Given/When/Then), risiko, dan kesesuaian fitur AI.`;
 
     try {
       const llmRes = await orchestratorLLM.generateWithUsage(
@@ -262,7 +324,7 @@ Berikan maksimal 5 temuan paling berdampak dalam bahasa Indonesia.`;
       );
       const parsed = this.extractCritiqueJson(llmRes.text);
       if (parsed && Array.isArray(parsed.issues) && parsed.issues.length > 0) {
-        const issues: CritiqueIssue[] = parsed.issues.slice(0, 6).map((item, idx) => ({
+        const issues: CritiqueIssue[] = parsed.issues.slice(0, 8).map((item, idx) => ({
           id: `iss-${Date.now()}-${idx + 1}`,
           sectionNumber: item.sectionNumber || targetSectionNumber || '1',
           severity: item.severity || 'major',
@@ -275,11 +337,36 @@ Berikan maksimal 5 temuan paling berdampak dalam bahasa Indonesia.`;
           fixedAt: null,
         }));
 
+        // Ensure every skipped/missing chapter is explicitly surfaced in issues
+        const flaggedSections = new Set(issues.map((i) => i.sectionNumber));
+        for (const missingNum of missingNumbers) {
+          if (!flaggedSections.has(missingNum) && issues.length < 11) {
+            const title = SECTION_TITLES[missingNum] || `Bab ${missingNum}`;
+            issues.push({
+              id: `iss-missing-${missingNum}-${Date.now()}`,
+              sectionNumber: missingNum,
+              severity: missingNum === '2' || missingNum === '4' || missingNum === '8' ? 'critical' : 'major',
+              category: 'completeness',
+              title: `Bab ${missingNum} (${title}) Terlewat / Belum Diisi`,
+              description: `Bab ${missingNum} (${title}) untuk ${context.project.name} belum memiliki draf spesifikasi yang memadai.`,
+              recommendation: `Gunakan tombol "Tulis Ulang / Lengkapi Bab ${missingNum}" untuk menyusun bab ini otomatis berdasarkan konteks PRD.`,
+              fixed: false,
+              fixedAt: null,
+            });
+          }
+        }
+
+        const missingPenalty = missingNumbers.length * 6;
+        const computedScore = Math.max(
+          15,
+          Math.min(98, Math.round((parsed.overall_score ?? 72) - (missingNumbers.length > 0 ? Math.min(25, missingPenalty) : 0)))
+        );
+
         return {
-          overallScore: Math.max(20, Math.min(98, Math.round(parsed.overall_score ?? 72))),
+          overallScore: computedScore,
           summary:
             parsed.summary ||
-            `Ditemukan ${issues.length} area peningkatan kualitas pada dokumen ${context.project.name}.`,
+            `Ditemukan ${issues.length} area peningkatan kualitas (${missingNumbers.length} bab terlewat) pada dokumen ${context.project.name}.`,
           provider: llmRes.provider,
           model: llmRes.model,
           mode: 'llm',
@@ -289,8 +376,7 @@ Berikan maksimal 5 temuan paling berdampak dalam bahasa Indonesia.`;
         };
       }
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : '';
-      if (msg.startsWith('API_KEY_MISSING')) {
+      if (isFallbackEligibleLLMError(err)) {
         return this.buildDeterministicCritique(context, targetSectionNumber, critiqueUserPrompt);
       }
       throw err;
@@ -299,30 +385,225 @@ Berikan maksimal 5 temuan paling berdampak dalam bahasa Indonesia.`;
     return this.buildDeterministicCritique(context, targetSectionNumber, critiqueUserPrompt);
   }
 
+  async rewriteSectionsFromAudit(input: {
+    projectId: string;
+    userId: string;
+    sectionNumbers?: string[];
+    mode?: 'missing' | 'rewrite' | 'audit_and_rewrite';
+    instruction?: string;
+    auditFindingsBySection?: Record<string, string[]>;
+  }): Promise<RewriteSectionsResult> {
+    const startContext = await buildProjectContext(input.projectId, input.userId);
+    const expected = getExpectedChapterNumbers(startContext.project.has_ai_features);
+    const byNumber = new Map(startContext.sections.map((s) => [s.section_number, s]));
+
+    let targetNumbers: string[];
+    if (input.sectionNumbers && input.sectionNumbers.length > 0) {
+      targetNumbers = Array.from(
+        new Set(input.sectionNumbers.filter((n) => expected.includes(n)))
+      );
+    } else if (input.mode === 'missing') {
+      targetNumbers = expected.filter((num) =>
+        isSectionContentMissingOrStub(byNumber.get(num)?.content_markdown)
+      );
+    } else {
+      targetNumbers = expected;
+    }
+
+    const updatedSections: RewriteSectionsResult['updatedSections'] = [];
+    let activeProvider = 'local-fallback';
+    let activeModel = 'clasnet-prd-rule-engine-v1';
+    let resolvedMode: 'llm' | 'fallback' = 'fallback';
+    let totalInputTokens = 0;
+    let totalOutputTokens = 0;
+    let llmUnavailable = false;
+
+    for (const sectionNumber of targetNumbers) {
+      const freshContext = await buildProjectContext(input.projectId, input.userId);
+      const sectionTitle = this.getSectionTitle(sectionNumber);
+      const existing = freshContext.sections.find((s) => s.section_number === sectionNumber);
+      const isMissing = isSectionContentMissingOrStub(existing?.content_markdown);
+      const findings = input.auditFindingsBySection?.[sectionNumber] || [];
+
+      const actionDirective = isMissing
+        ? `Bab ${sectionNumber} (${sectionTitle}) sebelumnya TERLEWAT/KOSONG. Susun isi lengkap Bab ${sectionNumber} dari awal sesuai standar PRD profesional agar menyatu konsisten dengan bab lain.`
+        : `Tulis ulang dan sempurnakan Bab ${sectionNumber} (${sectionTitle}) agar lebih terukur, jelas, dan menutupi seluruh temuan audit tanpa menghilangkan informasi produk yang sudah benar.`;
+
+      const auditContextBlock =
+        findings.length > 0
+          ? `\n\n<audit_findings_to_fix>\n${findings.map((f, i) => `${i + 1}. ${f}`).join('\n')}\n</audit_findings_to_fix>`
+          : '';
+
+      const customInstructionBlock = input.instruction?.trim()
+        ? `\n\n<user_direction>\n${input.instruction.trim()}\n</user_direction>`
+        : '';
+
+      const existingDraftBlock =
+        !isMissing && existing?.content_markdown
+          ? `\n\n<existing_section_draft>\n${existing.content_markdown}\n</existing_section_draft>`
+          : '';
+
+      const systemPrompt = getSectionSystemPrompt(
+        sectionNumber,
+        freshContext.project.has_ai_features
+      );
+
+      const userPrompt = `${formatContextForPrompt(freshContext)}
+
+<section_to_rewrite>
+Bab ${sectionNumber}: ${sectionTitle}
+</section_to_rewrite>${existingDraftBlock}${auditContextBlock}${customInstructionBlock}
+
+${actionDirective}
+Tuliskan dokumen lengkap Bab ${sectionNumber} (${sectionTitle}) khusus untuk produk "${freshContext.project.name}" (domain: ${freshContext.project.domain}) dalam format Markdown murni sesuai struktur wajib pada System Prompt. Jangan menuliskan catatan meta atau bagian "Langkah Selanjutnya".`;
+
+      const startTime = Date.now();
+      let contentMarkdown = '';
+      let itemInputTokens = 0;
+      let itemOutputTokens = 0;
+
+      if (!llmUnavailable) {
+        try {
+          const llmRes = await sectionLLM.generateWithUsage(systemPrompt, userPrompt);
+          activeProvider = llmRes.provider;
+          activeModel = llmRes.model;
+          resolvedMode = 'llm';
+          itemInputTokens = llmRes.inputTokens;
+          itemOutputTokens = llmRes.outputTokens;
+
+          const parsed = this.extractJSON(llmRes.text);
+          contentMarkdown = parsed.payload?.content_markdown || llmRes.text;
+          contentMarkdown = this.cleanConversationalFiller(contentMarkdown);
+        } catch (err: unknown) {
+          if (isFallbackEligibleLLMError(err)) {
+            llmUnavailable = true;
+          } else {
+            throw err;
+          }
+        }
+      }
+
+      if (isSectionContentMissingOrStub(contentMarkdown)) {
+        const projectDesc =
+          freshContext.project.description ||
+          'Aplikasi digital terstruktur untuk menyelesaikan kebutuhan pengguna inti.';
+        contentMarkdown = this.buildContextualFallbackSection(
+          sectionNumber,
+          sectionTitle,
+          freshContext.project.name,
+          projectDesc,
+          freshContext.project.domain,
+          freshContext.project.has_ai_features,
+          input.instruction || ''
+        );
+        activeProvider = 'local-fallback';
+        activeModel = 'clasnet-prd-rule-engine-v1';
+        resolvedMode = 'fallback';
+        itemInputTokens = estimateTokenCount(userPrompt);
+        itemOutputTokens = estimateTokenCount(contentMarkdown);
+      }
+
+      totalInputTokens += itemInputTokens;
+      totalOutputTokens += itemOutputTokens;
+
+      await this.saveSection(
+        freshContext,
+        sectionNumber,
+        contentMarkdown,
+        input.userId,
+        isMissing
+          ? `Lengkapi bab terlewat (Bab ${sectionNumber}) via Audit`
+          : `Tulis ulang Bab ${sectionNumber} via Audit PRD`
+      );
+
+      await trackAIGeneration({
+        projectId: input.projectId,
+        prdId: freshContext.prd?.id,
+        provider: activeProvider,
+        model: activeModel,
+        promptType: isMissing ? 'audit_fill_missing' : 'audit_rewrite',
+        inputTokens: itemInputTokens,
+        outputTokens: itemOutputTokens,
+        latencyMs: Date.now() - startTime,
+        status: 'success',
+      });
+
+      updatedSections.push({
+        sectionNumber,
+        title: sectionTitle,
+        content_markdown: contentMarkdown,
+      });
+    }
+
+    return {
+      updatedSections,
+      provider: activeProvider,
+      model: activeModel,
+      mode: resolvedMode,
+      totalInputTokens,
+      totalOutputTokens,
+    };
+  }
+
   private buildDeterministicCritique(
     context: ProjectContext,
     targetSectionNumber: string | undefined,
     promptForTokenEstimate: string
   ): CritiqueRunOutput {
     const projectName = context.project.name;
+    const projectDesc =
+      context.project.description ||
+      'Aplikasi digital terstruktur untuk menyelesaikan kebutuhan pengguna inti.';
     const byNumber = new Map(context.sections.map((s) => [s.section_number, s]));
+    const expectedChapters = getExpectedChapterNumbers(context.project.has_ai_features);
+    const chaptersToAudit = targetSectionNumber
+      ? expectedChapters.filter((n) => n === targetSectionNumber)
+      : expectedChapters;
+
     const issues: CritiqueIssue[] = [];
 
-    const sec2 = byNumber.get('2');
-    const sec2Text = sec2?.content_markdown || '';
-    const hasNumbersInSec2 = /\d/.test(sec2Text);
-    if (!sec2 || sec2Text.length < 120 || !hasNumbersInSec2) {
-      issues.push({
-        id: `iss-sec2-metrics-${Date.now()}`,
-        sectionNumber: '2',
-        severity: 'critical',
-        category: 'testability',
-        title: 'KPI & Batasan Scope Bab 2 Belum Terukur',
-        description: `Bab 2 (Goals & Scope) untuk ${projectName} belum mencantumkan metrik angka konkret dan batas tegas Out-of-Scope untuk rilis V1.`,
-        recommendation:
-          'Tambahkan tabel Success Metrics dengan baseline, target 90 hari, serta daftar Out-of-Scope agar tim engineering tidak mengalami scope creep.',
-        suggestedContentHtml: `<h1>2. Goals &amp; Scope</h1>
-<h2>Metrik Keberhasilan V1</h2>
+    for (const num of chaptersToAudit) {
+      const sec = byNumber.get(num);
+      const secText = sec?.content_markdown || '';
+      const secTitle = SECTION_TITLES[num] || `Bab ${num}`;
+      const missingOrStub = isSectionContentMissingOrStub(secText);
+
+      if (missingOrStub) {
+        const fullDraft = this.buildContextualFallbackSection(
+          num,
+          secTitle,
+          projectName,
+          projectDesc,
+          context.project.domain,
+          context.project.has_ai_features,
+          ''
+        );
+        issues.push({
+          id: `iss-missing-${num}-${Date.now()}`,
+          sectionNumber: num,
+          severity: num === '1' || num === '2' || num === '4' || num === '8' ? 'critical' : 'major',
+          category: 'completeness',
+          title: `Bab ${num} (${secTitle}) Terlewat / Belum Diisi`,
+          description: `Bab ${num} (${secTitle}) untuk ${projectName} belum memiliki konten yang memadai sehingga alur spesifikasi PRD belum utuh.`,
+          recommendation: `Lengkapi Bab ${num} (${secTitle}) dengan standar struktur PRD atau gunakan tombol "Tulis Ulang Bab ${num}" di panel Audit.`,
+          suggestedContentHtml: fullDraft,
+          fixed: false,
+          fixedAt: null,
+        });
+        continue;
+      }
+
+      if (num === '2' && !/\d/.test(secText)) {
+        issues.push({
+          id: `iss-sec2-metrics-${Date.now()}`,
+          sectionNumber: '2',
+          severity: 'critical',
+          category: 'testability',
+          title: 'KPI & Batasan Scope Bab 2 Belum Terukur',
+          description: `Bab 2 (Goals & Scope) untuk ${projectName} belum mencantumkan metrik angka konkret dan batas tegas Out-of-Scope untuk rilis V1.`,
+          recommendation:
+            'Tambahkan tabel Success Metrics dengan baseline, target 90 hari, serta daftar Out-of-Scope agar tim engineering tidak mengalami scope creep.',
+          suggestedContentHtml: `<h2>Metrik Keberhasilan V1</h2>
 <table>
   <thead><tr><th>KPI</th><th>Target 90 Hari</th><th>Instrumen Pengukuran</th></tr></thead>
   <tbody>
@@ -330,68 +611,78 @@ Berikan maksimal 5 temuan paling berdampak dalam bahasa Indonesia.`;
     <tr><td>Adopsi Pengguna Aktif Mingguan</td><td>&ge; 70% pengguna terundang</td><td>Analitik retensi mingguan</td></tr>
     <tr><td>Tingkat Error Kritis API</td><td>&lt; 0.5% permintaan</td><td>Log server &amp; alert monitoring</td></tr>
   </tbody>
-</table>
-<h2>Batasan Ruang Lingkup (In-Scope &amp; Out-of-Scope)</h2>
-<ul>
-  <li><strong>In-Scope V1:</strong> Alur inti produk ${projectName}, kontrol akses pengguna, serta laporan operasional standar.</li>
-  <li><strong>Out-of-Scope V1:</strong> Integrasi ERP pihak ketiga kustom dan aplikasi desktop offline penuh.</li>
-</ul>`,
-        fixed: false,
-        fixedAt: null,
-      });
-    }
+</table>`,
+          fixed: false,
+          fixedAt: null,
+        });
+      }
 
-    const sec4 = byNumber.get('4');
-    const sec4Text = sec4?.content_markdown || '';
-    const hasBdd = /given/i.test(sec4Text) && /when/i.test(sec4Text) && /then/i.test(sec4Text);
-    if (!sec4 || !hasBdd) {
-      issues.push({
-        id: `iss-sec4-bdd-${Date.now()}`,
-        sectionNumber: '4',
-        severity: 'critical',
-        category: 'completeness',
-        title: 'Skenario Functional Requirements Belum Memakai Format BDD',
-        description: `Bab 4 pada ${projectName} memerlukan kriteria penerimaan Given / When / Then agar QA dan developer memiliki definisi selesai (Definition of Done) yang objektif.`,
-        recommendation:
-          'Lengkapi Bab 4 dengan skenario BDD eksplisit mencakup happy path dan skenario validasi gagal.',
-        suggestedContentHtml: `<h1>4. Functional Requirements (BDD)</h1>
-<h2>FR-01: Eksekusi Alur Inti ${projectName}</h2>
+      if (num === '4') {
+        const hasBdd = /given/i.test(secText) && /when/i.test(secText) && /then/i.test(secText);
+        if (!hasBdd) {
+          issues.push({
+            id: `iss-sec4-bdd-${Date.now()}`,
+            sectionNumber: '4',
+            severity: 'critical',
+            category: 'testability',
+            title: 'Skenario Functional Requirements Belum Memakai Format BDD',
+            description: `Bab 4 pada ${projectName} memerlukan kriteria penerimaan Given / When / Then agar QA dan developer memiliki Definition of Done yang objektif.`,
+            recommendation:
+              'Lengkapi Bab 4 dengan skenario BDD eksplisit mencakup happy path dan skenario validasi gagal.',
+            suggestedContentHtml: `<h2>Skenario Penerimaan BDD Tambahan</h2>
 <ul>
-  <li><strong>Given</strong> pengguna telah terautentikasi dengan hak akses yang valid</li>
+  <li><strong>Given</strong> pengguna telah terautentikasi dengan hak akses valid pada ${projectName}</li>
   <li><strong>When</strong> pengguna mengirimkan input data utama yang memenuhi skema validasi</li>
   <li><strong>Then</strong> sistem menyimpan perubahan secara persisten dan menampilkan status sukses dalam &lt; 500ms</li>
 </ul>
-<h2>FR-02: Penanganan Error &amp; Validasi Input</h2>
 <ul>
-  <li><strong>Given</strong> input tidak lengkap atau melewati batas kuota paket</li>
+  <li><strong>Given</strong> input tidak lengkap atau akses lintas akun terdeteksi</li>
   <li><strong>When</strong> pengguna menekan tombol simpan</li>
-  <li><strong>Then</strong> sistem menolak mutasi secara aman dan menampilkan pesan koreksi spesifik</li>
+  <li><strong>Then</strong> sistem menolak mutasi secara aman (400/404) dan menampilkan pesan koreksi spesifik</li>
 </ul>`,
-        fixed: false,
-        fixedAt: null,
-      });
-    }
+            fixed: false,
+            fixedAt: null,
+          });
+        }
+      }
 
-    if (context.project.has_ai_features) {
-      const sec6 = byNumber.get('6');
-      if (!sec6 || sec6.content_markdown.length < 120) {
+      if (num === '6' && context.project.has_ai_features && !/latensi|p95|fallback|f1/i.test(secText)) {
         issues.push({
           id: `iss-sec6-ai-${Date.now()}`,
           sectionNumber: '6',
           severity: 'major',
           category: 'consistency',
-          title: 'Spesifikasi Bab 6 (AI/ML Requirements) Masih Kosong',
-          description: `Proyek ${projectName} mengaktifkan fitur AI/ML, namun Bab 6 belum mendefinisikan model, ambang latensi, dan strategi fallback saat API AI tidak tersedia.`,
+          title: 'Bab 6 Perlu Ambang Latensi & Strategi Fallback AI',
+          description: `Proyek ${projectName} mengaktifkan fitur AI/ML, namun Bab 6 belum merinci target latensi P95, akurasi model, dan strategi fallback deterministik.`,
           recommendation:
-            'Isi Bab 6 dengan spesifikasi model AI, evaluasi akurasi, batasan token/biaya, dan fallback deterministik.',
-          suggestedContentHtml: `<h1>6. AI/ML Requirements</h1>
-<h2>6.1 Tujuan &amp; Kapabilitas AI pada ${projectName}</h2>
-<p>Fitur AI pada ${projectName} difokuskan untuk mempercepat alur kerja pengguna secara terukur dengan mekanisme fallback deterministik.</p>
+            'Tambahkan target latensi P95, evaluasi akurasi, dan fallback deterministik saat API AI tidak tersedia.',
+          suggestedContentHtml: `<h2>Target Evaluasi Model &amp; Fallback</h2>
 <ul>
-  <li><strong>Target Akurasi &amp; Kualitas:</strong> F1-Score &ge; 0.88 atau tingkat penerimaan hasil oleh pengguna &ge; 85%.</li>
+  <li><strong>Target Akurasi &amp; Kualitas:</strong> F1-Score &ge; 0.88 atau tingkat penerimaan pengguna &ge; 85%.</li>
   <li><strong>Target Latensi P95:</strong> &le; 2.5 detik per permintaan inferensi.</li>
-  <li><strong>Human-in-the-Loop (HITL) &amp; Fallback:</strong> Hasil dengan skor kepercayaan &lt; 0.70 otomatis ditandai untuk tinjauan manual atau beralih ke validasi berbasis aturan.</li>
-  <li><strong>Privasi &amp; Guardrails:</strong> Data sensitif/PII disaring sebelum pemrosesan model serta seluruh keluaran divalidasi dengan skema ketat.</li>
+  <li><strong>Human-in-the-Loop &amp; Fallback:</strong> Jika skor kepercayaan &lt; 0.70 atau layanan AI timeout, alihkan otomatis ke validasi aturan terstruktur.</li>
+</ul>`,
+          fixed: false,
+          fixedAt: null,
+        });
+      }
+
+      if (num === '7' && !/uptime|sla|p95|keamanan|enkripsi|rls/i.test(secText)) {
+        issues.push({
+          id: `iss-sec7-nfr-${Date.now()}`,
+          sectionNumber: '7',
+          severity: 'major',
+          category: 'risk',
+          title: 'Keamanan & Target SLA Bab 7 Perlu Diperjelas',
+          description:
+            'Bab 7 (Non-Functional Requirements) perlu mencantumkan target SLA uptime, batasan latensi P95, dan kontrol keamanan autentikasi.',
+          recommendation:
+            'Tambahkan target SLA uptime, kontrol autentikasi cookie/RLS, serta batasan performa API.',
+          suggestedContentHtml: `<h2>Target Keamanan &amp; SLA Tambahan</h2>
+<ul>
+  <li><strong>Keamanan &amp; Isolasi Data:</strong> Kontrol akses berbasis pemilik (<code>owner_id</code>) dengan Row-Level Security dan perlindungan CSRF/origin.</li>
+  <li><strong>Ketersediaan &amp; Keandalan:</strong> Target uptime &ge; 99.5% dengan auto-save editor.</li>
+  <li><strong>Performa API:</strong> P95 endpoint CRUD &lt; 300ms pada beban normal.</li>
 </ul>`,
           fixed: false,
           fixedAt: null,
@@ -399,75 +690,31 @@ Berikan maksimal 5 temuan paling berdampak dalam bahasa Indonesia.`;
       }
     }
 
-    const sec7 = byNumber.get('7');
-    if (!sec7 || sec7.content_markdown.length < 100) {
-      issues.push({
-        id: `iss-sec7-nfr-${Date.now()}`,
-        sectionNumber: '7',
-        severity: 'major',
-        category: 'risk',
-        title: 'Keamanan, Enkripsi & Target SLA Bab 7 Belum Terdokumentasi',
-        description:
-          'Bab 7 (Non-Functional Requirements) diperlukan untuk memastikan kontrol autentikasi, perlindungan CSRF/RLS, dan target ketersediaan sistem.',
-        recommendation:
-          'Tambahkan target SLA uptime, kontrol autentikasi cookie/RLS, serta batasan performa API.',
-        suggestedContentHtml: `<h1>7. Non-Functional Requirements</h1>
-<ul>
-  <li><strong>Keamanan &amp; Isolasi Data:</strong> Setiap entitas proyek terikat pada <code>owner_id</code> dengan Row-Level Security (RLS) di Supabase dan verifikasi sesi bertanda tangan HMAC pada mode lokal.</li>
-  <li><strong>Ketersediaan &amp; Keandalan:</strong> Target uptime &ge; 99.5% dengan auto-save editor debounced agar draf tidak hilang.</li>
-  <li><strong>Performa API:</strong> P95 endpoint CRUD &lt; 300ms pada beban normal.</li>
-</ul>`,
-        fixed: false,
-        fixedAt: null,
-      });
-    }
-
-    const sec10 = byNumber.get('10');
-    if (!sec10 || sec10.content_markdown.length < 80) {
-      issues.push({
-        id: `iss-sec10-risks-${Date.now()}`,
-        sectionNumber: '10',
-        severity: 'minor',
-        category: 'risk',
-        title: 'Matriks Risiko & Pertanyaan Terbuka Bab 10 Belum Terisi',
-        description:
-          'Belum ada mitigasi risiko operasional dan ketergantungan pihak ketiga pada Bab 10.',
-        recommendation:
-          'Dokumentasikan minimal 3 risiko utama beserta rencana mitigasinya sebelum pengembangan dimulai.',
-        suggestedContentHtml: `<h1>10. Risks &amp; Open Questions</h1>
-<table>
-  <thead><tr><th>Risiko</th><th>Dampak</th><th>Mitigasi</th></tr></thead>
-  <tbody>
-    <tr><td>Ketergantungan API LLM Eksternal</td><td>Tinggi</td><td>Fallback aturan terstruktur lokal sehingga workflow tetap berjalan.</td></tr>
-    <tr><td>Scope Creep Fitur Tambahan</td><td>Sedang</td><td>Penguncian cakupan V1 di Bab 2 sebelum sprint dimulai.</td></tr>
-  </tbody>
-</table>`,
-        fixed: false,
-        fixedAt: null,
-      });
-    }
-
-    const filteredIssues = targetSectionNumber
-      ? issues.filter((i) => i.sectionNumber === targetSectionNumber)
-      : issues;
-    const finalIssues = filteredIssues.length > 0 ? filteredIssues : issues.slice(0, 3);
-
-    const populatedCount = context.sections.filter((s) => s.content_markdown.length > 60).length;
-    const expectedCount = context.project.has_ai_features ? 11 : 10;
-    const baseScore = Math.round((populatedCount / expectedCount) * 75 + 20);
+    const finalIssues = issues.slice(0, 11);
+    const populatedCount = expectedChapters.filter(
+      (num) => !isSectionContentMissingOrStub(byNumber.get(num)?.content_markdown)
+    ).length;
+    const expectedCount = expectedChapters.length;
+    const baseScore = Math.round((populatedCount / expectedCount) * 78 + 18);
     const penalty = finalIssues.reduce(
-      (acc, cur) => acc + (cur.severity === 'critical' ? 10 : cur.severity === 'major' ? 6 : 3),
+      (acc, cur) => acc + (cur.severity === 'critical' ? 8 : cur.severity === 'major' ? 5 : 2),
       0
     );
-    const overallScore = Math.max(25, Math.min(95, baseScore - Math.min(penalty, 30)));
+    const overallScore = Math.max(15, Math.min(96, baseScore - Math.min(penalty, 35)));
+
+    const missingCount = expectedChapters.filter((num) =>
+      isSectionContentMissingOrStub(byNumber.get(num)?.content_markdown)
+    ).length;
 
     const outputText = JSON.stringify({ overallScore, issues: finalIssues });
     return {
       overallScore,
       summary:
         finalIssues.length === 0
-          ? `Dokumen PRD ${projectName} sudah sangat lengkap dan siap ditinjau tim engineering.`
-          : `Analisis menemukan ${finalIssues.length} celah penting pada ${projectName}. Anda dapat meninjau atau menerapkan Auto-Fix secara langsung per bab.`,
+          ? `Seluruh ${expectedCount} bab PRD ${projectName} terisi lengkap dan memenuhi standar audit kesiapan engineering.`
+          : missingCount > 0
+            ? `Audit menemukan ${missingCount} bab yang terlewat/belum terisi serta ${finalIssues.length} temuan perbaikan pada ${projectName}. Gunakan tombol Lengkapi Bab Terlewat atau Tulis Ulang per bab.`
+            : `Audit menemukan ${finalIssues.length} celah kualitas pada ${projectName}. Terapkan Auto-Fix atau tulis ulang bab terkait.`,
       provider: 'local-fallback',
       model: 'clasnet-prd-rule-engine-v1',
       mode: 'fallback',
@@ -1217,7 +1464,8 @@ Arsitektur **${projectName}** (\`${domain}\`) dibagi ke dalam lapisan modular ag
     context: ProjectContext,
     sectionNumber: string,
     content: string,
-    userId?: string
+    userId?: string,
+    versionSummary?: string
   ): Promise<void> {
     if (!isSupabaseConfigured) {
       if (userId) {
@@ -1232,7 +1480,7 @@ Arsitektur **${projectName}** (\`${domain}\`) dibagi ke dalam lapisan modular ag
           userId,
           {
             source: 'ai_generate',
-            summary: `Draf AI Bab ${sectionNumber}`,
+            summary: versionSummary || `Draf AI Bab ${sectionNumber}`,
           }
         );
       }

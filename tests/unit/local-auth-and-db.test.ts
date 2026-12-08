@@ -7,6 +7,7 @@ import {
   authenticateLocalUser,
   createLocalPasswordReset,
   deleteLocalUserAccount,
+  getRequestOrigin,
   isHttpsRequest,
   registerLocalUser,
   resetLocalUserPassword,
@@ -169,5 +170,28 @@ describe('Persistent Local DB, Auth & Multi-User Isolation', () => {
       },
     });
     expect(verifyMutationOrigin(crossSiteReq)).toBe(false);
+  });
+
+  it('supports plain HTTP LAN IP and custom port requests for cookies, origin checks, and redirects', () => {
+    const lanReq = new NextRequest('http://0.0.0.0:8080/api/auth/login', {
+      method: 'POST',
+      headers: {
+        host: '192.168.1.50:8080',
+        origin: 'http://192.168.1.50:8080',
+      },
+    });
+
+    expect(isHttpsRequest(lanReq)).toBe(false);
+    expect(verifyMutationOrigin(lanReq)).toBe(true);
+    expect(getRequestOrigin(lanReq)).toBe('http://192.168.1.50:8080');
+
+    const defaultPortReq = new NextRequest('http://0.0.0.0:80/api/projects', {
+      method: 'POST',
+      headers: {
+        host: '10.0.0.25:80',
+        origin: 'http://10.0.0.25',
+      },
+    });
+    expect(verifyMutationOrigin(defaultPortReq)).toBe(true);
   });
 });

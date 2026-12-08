@@ -1,10 +1,11 @@
 import { createClient } from '@/lib/supabase/server';
+import { getRequestOrigin } from '@/lib/auth/local-auth';
 import { NextResponse } from 'next/server';
 
 export async function GET(request: Request) {
   const requestUrl = new URL(request.url);
   const code = requestUrl.searchParams.get('code');
-  const origin = requestUrl.origin;
+  const origin = getRequestOrigin(request);
 
   if (code) {
     const supabase = await createClient();

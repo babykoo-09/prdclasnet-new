@@ -1,7 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
-import type { PlanTier } from '@/lib/billing/plans';
+import type { BankCode, PlanTier } from '@/lib/billing/plans';
 
 export interface StoredLocalUser {
   id: string;
@@ -109,12 +109,28 @@ export interface StoredAIGeneration {
 
 export interface StoredCheckoutSession {
   id: string;
+  invoice_code?: string;
   user_id: string;
   plan_id: PlanTier;
   amount_usd: number;
-  status: 'pending' | 'paid' | 'failed';
+  amount_idr?: number;
+  unique_code?: number;
+  total_transfer_idr?: number;
+  payment_method?: 'bank_transfer' | 'external_gateway';
+  bank_code?: BankCode;
+  bank_name?: string;
+  destination_account?: string;
+  destination_holder?: string;
+  status: 'pending' | 'awaiting_verification' | 'paid' | 'failed' | 'cancelled';
   checkout_url: string;
   provider: string;
+  sender_bank?: string | null;
+  sender_name?: string | null;
+  transfer_reference?: string | null;
+  transfer_date?: string | null;
+  notes?: string | null;
+  submitted_at?: string | null;
+  expires_at?: string | null;
   created_at: string;
   paid_at?: string | null;
 }

@@ -4,7 +4,9 @@ import path from 'path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   PLAN_CATALOG,
+  TRANSFER_BANKS,
   canCreateProjectForPlan,
+  formatIdr,
   normalizePlanTier,
 } from '@/lib/billing/plans';
 import {
@@ -15,10 +17,14 @@ import {
   slugifyFilename,
 } from '@/lib/export/prd-export';
 import {
+  cancelTransferSession,
   createCheckoutSessionRecord,
   signWebhookPayload,
+  submitBankTransferConfirmation,
+  verifyAndActivateTransferPayment,
   verifyWebhookSignature,
 } from '@/lib/billing/checkout-service';
+import { registerLocalUser } from '@/lib/auth/local-auth';
 import { resetLocalDbCacheForTests } from '@/lib/persistence/local-db';
 import type { ProjectRecord, SectionRecord } from '@/lib/api';
 
@@ -152,5 +158,69 @@ describe('Billing Webhook HMAC Signatures', () => {
     expect(verifyWebhookSignature(rawBody, `sha256=${sig}`)).toBe(true);
     expect(verifyWebhookSignature(`${rawBody} `, sig)).toBe(false);
     expect(verifyWebhookSignature(rawBody, '0000deadbeef')).toBe(false);
+  });
+
+  it('creates bank transfer invoice, enforces confirmation before verification, and supports cancellation', () => {
+    const reg = registerLocalUser({
+      name: 'Tester Transfer',
+      email: 'transfer@clasnet.id',
+      password: 'password123',
+    });
+    const user = reg.user!;
+
+    expect(PLAN_CATALOG.standard.priceIdr).toBe(160000);
+    expect(TRANSFER_BANKS.MANDIRI.code).toBe('MANDIRI');
+    expect(formatIdr(160000)).toContain('160.000');
+
+    const session = createCheckoutSessionRecord({
+      userId: user.id,
+      planId: 'standard',
+      origin: 'http://localhost:3000',
+      bankCode: 'MANDIRI',
+    });
+
+    expect(session.status).toBe('pending');
+    expect(session.payment_method).toBe('bank_transfer');
+    expect(session.invoice_code).toMatch(/^INV-\d{8}-/);
+    expect(session.amount_idr).toBe(160000);
+    expect(session.unique_code).toBeGreaterThanOrEqual(101);
+    expect(session.total_transfer_idr).toBe(160000 + (session.unique_code || 0));
+
+    // Cannot verify before transfer proof submission
+    const earlyVerify = verifyAndActivateTransferPayment({
+      sessionId: session.id,
+      userId: user.id,
+    });
+    expect(earlyVerify.session).toBeUndefined();
+    expect(earlyVerify.statusCode).toBe(400);
+
+    // Submit transfer proof
+    const confirmed = submitBankTransferConfirmation({
+      sessionId: session.id,
+      userId: user.id,
+      senderBank: 'Bank Mandiri',
+      senderName: 'Tester Transfer',
+      transferReference: 'REF-MANDIRI-8899',
+      transferDate: '2026-12-07',
+    });
+    expect(confirmed.session?.status).toBe('awaiting_verification');
+
+    // Verify & activate
+    const verified = verifyAndActivateTransferPayment({
+      sessionId: session.id,
+      userId: user.id,
+    });
+    expect(verified.session?.status).toBe('paid');
+    expect(verified.plan).toBe('standard');
+
+    // Create another pending session and cancel it
+    const session2 = createCheckoutSessionRecord({
+      userId: user.id,
+      planId: 'corporate',
+      origin: 'http://localhost:3000',
+      bankCode: 'BCA',
+    });
+    const cancelled = cancelTransferSession({ sessionId: session2.id, userId: user.id });
+    expect(cancelled.session?.status).toBe('cancelled');
   });
 });

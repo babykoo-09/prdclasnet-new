@@ -5,6 +5,7 @@ import { isSupabaseConfigured } from '@/lib/supabase/config';
 import { previewStore, type PreviewCritique } from '@/lib/supabase/preview-store';
 import { getCurrentUser } from '@/lib/auth/current-user';
 import { verifyMutationOrigin } from '@/lib/auth/local-auth';
+import { stripHtmlAndMarkdown } from '@/lib/prd/chapters';
 
 const ApplyFixSchema = z.object({
   issueId: z.string().trim().min(1).optional(),
@@ -24,6 +25,21 @@ const SECTION_TITLES: Record<string, string> = {
   '10': 'Risks & Open Questions',
   '11': 'Appendix',
 };
+
+function mergeFixContent(existingContent: string | undefined, fixHtml: string, hasSuggestedHtml: boolean): string {
+  const existingTrimmed = existingContent?.trim() || '';
+  if (!existingTrimmed) {
+    return fixHtml;
+  }
+  const existingPlainLen = stripHtmlAndMarkdown(existingTrimmed).length;
+  const fixPlainLen = stripHtmlAndMarkdown(fixHtml).length;
+
+  // Replace only if the existing section is empty/stub or the suggested patch is a full-length rewrite
+  if (!hasSuggestedHtml || (existingPlainLen > 200 && fixPlainLen < existingPlainLen * 0.75)) {
+    return `${existingTrimmed}\n<hr />\n${fixHtml}`;
+  }
+  return fixHtml;
+}
 
 export async function POST(
   request: NextRequest,
@@ -77,10 +93,11 @@ export async function POST(
           issue.suggestedContentHtml ||
           `<h2>Perbaikan: ${issue.title}</h2><p>${issue.recommendation}</p>`;
 
-        const nextContent =
-          existing && existing.content_markdown.trim().length > 0 && !issue.suggestedContentHtml
-            ? `${existing.content_markdown}\n${fixHtml}`
-            : fixHtml;
+        const nextContent = mergeFixContent(
+          existing?.content_markdown,
+          fixHtml,
+          Boolean(issue.suggestedContentHtml)
+        );
 
         const saved = previewStore.upsertSection(
           found.project.id,
@@ -179,19 +196,32 @@ export async function POST(
         issue.suggestedContentHtml ||
         `<h2>Perbaikan: ${issue.title}</h2><p>${issue.recommendation}</p>`;
 
+      const { data: existingRow } = await supabase
+        .from('prd_sections')
+        .select('content_markdown')
+        .eq('prd_id', matchedProject.prdId)
+        .eq('section_number', secNum)
+        .maybeSingle();
+
+      const nextContent = mergeFixContent(
+        existingRow?.content_markdown as string | undefined,
+        fixHtml,
+        Boolean(issue.suggestedContentHtml)
+      );
+
       await supabase.from('prd_sections').upsert(
         {
           prd_id: matchedProject.prdId,
           section_number: secNum,
           title: secTitle,
-          content_markdown: fixHtml,
+          content_markdown: nextContent,
           status: 'draft',
           last_edited_at: new Date().toISOString(),
         },
         { onConflict: 'prd_id,section_number' }
       );
 
-      updatedSections.push({ sectionNumber: secNum, content: fixHtml });
+      updatedSections.push({ sectionNumber: secNum, content: nextContent });
     }
 
     const now = new Date().toISOString();

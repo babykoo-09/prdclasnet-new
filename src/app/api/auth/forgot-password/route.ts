@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import {
   createLocalPasswordReset,
+  getRequestOrigin,
   verifyMutationOrigin,
 } from '@/lib/auth/local-auth';
 import { isSupabaseConfigured } from '@/lib/supabase/config';
@@ -26,7 +27,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const origin = new URL(request.url).origin;
+    const origin = getRequestOrigin(request);
 
     if (isSupabaseConfigured) {
       const supabase = await createClient();

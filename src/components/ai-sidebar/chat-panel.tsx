@@ -97,7 +97,7 @@ export function ChatPanel({ projectId }: ChatPanelProps) {
               Asisten Penyusun PRD
             </h3>
             <p className="text-xs text-steel_blue-200 truncate">
-              Kolaborasi draf per bab, audit &amp; auto-fix
+              Kolaborasi draf per bab, audit &amp; tulis ulang
             </p>
           </div>
         </div>
@@ -125,7 +125,7 @@ export function ChatPanel({ projectId }: ChatPanelProps) {
             }`}
           >
             <ShieldCheck className="h-3.5 w-3.5" />
-            Critique &amp; Fix
+            Audit &amp; Tulis Ulang
           </button>
         </div>
       </div>
@@ -289,7 +289,7 @@ function ActionCard({
             onClick={onOpenCritique}
             className="w-full border-2 border-deep_space_blue bg-deep_space_blue px-3 py-1.5 text-[11px] font-bold uppercase tracking-[0.06em] text-papaya_whip-900 hover:bg-brick_red hover:border-brick_red transition-colors cursor-pointer"
           >
-            Buka Panel Critique &amp; Auto-Fix
+            Buka Panel Audit &amp; Tulis Ulang
           </button>
         </div>
       );

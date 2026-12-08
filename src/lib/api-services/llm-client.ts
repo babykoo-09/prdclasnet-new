@@ -128,8 +128,40 @@ function isRetryableStatusError(err: unknown): boolean {
   );
 }
 
+export function isFallbackEligibleLLMError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  return (
+    msg.startsWith('API_KEY_MISSING') ||
+    msg.includes('503') ||
+    msg.includes('UNAVAILABLE') ||
+    msg.includes('high demand') ||
+    msg.includes('429') ||
+    msg.includes('RESOURCE_EXHAUSTED') ||
+    msg.includes('quota') ||
+    msg.includes('rate limit') ||
+    msg.includes('ETIMEDOUT') ||
+    msg.includes('ECONNRESET') ||
+    msg.includes('LLM_TIMEOUT') ||
+    msg.includes('fetch failed')
+  );
+}
+
 async function sleep(ms: number): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<T>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`LLM_TIMEOUT: ${label}`)), ms);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 
 export class LLMClient {
@@ -178,16 +210,20 @@ export class LLMClient {
       const isGemini4 = resolved.model.startsWith('gemini-4-');
       let lastError: unknown;
 
-      for (let attempt = 0; attempt < 3; attempt++) {
+      for (let attempt = 0; attempt < 2; attempt++) {
         try {
-          const response = await ai.models.generateContent({
-            model: resolved.model,
-            contents: userMessage,
-            config: {
-              systemInstruction: systemPrompt,
-              ...(isGemini4 ? {} : { temperature: resolved.temperature }),
-            },
-          });
+          const response = await withTimeout(
+            ai.models.generateContent({
+              model: resolved.model,
+              contents: userMessage,
+              config: {
+                systemInstruction: systemPrompt,
+                ...(isGemini4 ? {} : { temperature: resolved.temperature }),
+              },
+            }),
+            18000,
+            'Gemini request exceeded 18s'
+          );
 
           const fullText = response.text?.trim() || '';
           if (!fullText) {
@@ -214,8 +250,8 @@ export class LLMClient {
           };
         } catch (err: unknown) {
           lastError = err;
-          if (attempt < 2 && isRetryableStatusError(err)) {
-            await sleep(400 * (attempt + 1));
+          if (attempt === 0 && isRetryableStatusError(err)) {
+            await sleep(300);
             continue;
           }
           throw err;

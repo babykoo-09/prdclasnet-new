@@ -4,8 +4,10 @@
   "private": true,
   "scripts": {
     "dev": "next dev -p 3000 -H 0.0.0.0",
+    "dev:local": "node scripts/serve-local.mjs dev",
     "build": "next build",
-    "start": "next start",
+    "start": "next start -H 0.0.0.0",
+    "start:local": "node scripts/serve-local.mjs start",
     "lint": "eslint",
     "test": "vitest run",
     "test:e2e": "playwright test"

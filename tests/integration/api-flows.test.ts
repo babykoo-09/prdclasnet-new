@@ -32,7 +32,12 @@ import {
   POST as runCritiqueHandler,
 } from '@/app/api/prd/[id]/critique/route';
 import { POST as applyFixHandler } from '@/app/api/critique/[id]/apply-fix/route';
+import { POST as rewriteSectionHandler } from '@/app/api/prd/[id]/rewrite-section/route';
 import { POST as checkoutHandler } from '@/app/api/billing/checkout/route';
+import { POST as transferConfirmHandler } from '@/app/api/billing/transfer/confirm/route';
+import { POST as transferVerifyHandler } from '@/app/api/billing/transfer/verify/route';
+import { POST as transferCancelHandler } from '@/app/api/billing/transfer/cancel/route';
+import { GET as billingStatusHandler } from '@/app/api/billing/status/route';
 import { POST as webhookHandler } from '@/app/api/billing/webhook/route';
 
 function makeJsonRequest(
@@ -636,5 +641,313 @@ describe('Clasnet PRD End-to-End API Integration Flows (Local Persistent Mode)',
         expect(md).toContain('F1-Score');
       }
     }
+  });
+
+  it('completes bank transfer upgrade workflow end-to-end with cross-user session isolation', async () => {
+    const regA = await registerHandler(
+      makeJsonRequest('http://localhost:3000/api/auth/register', 'POST', {
+        name: 'Rina Transfer',
+        email: 'rina@clasnet.id',
+        password: 'password123',
+      })
+    );
+    const cookieA = regA.cookies.get(SESSION_COOKIE_NAME)!.value;
+
+    const regB = await registerHandler(
+      makeJsonRequest('http://localhost:3000/api/auth/register', 'POST', {
+        name: 'Bambang Lain',
+        email: 'bambang@clasnet.id',
+        password: 'password123',
+      })
+    );
+    const cookieB = regB.cookies.get(SESSION_COOKIE_NAME)!.value;
+
+    // Fill Free quota (2 projects)
+    await createProjectHandler(
+      makeJsonRequest(
+        'http://localhost:3000/api/projects',
+        'POST',
+        { name: 'Proyek Satu', domain: 'web_saas', has_ai_features: false },
+        cookieA
+      )
+    );
+    await createProjectHandler(
+      makeJsonRequest(
+        'http://localhost:3000/api/projects',
+        'POST',
+        { name: 'Proyek Dua', domain: 'web_saas', has_ai_features: false },
+        cookieA
+      )
+    );
+
+    // Initiate Bank Transfer checkout
+    const chkRes = await checkoutHandler(
+      makeJsonRequest(
+        'http://localhost:3000/api/billing/checkout',
+        'POST',
+        { planId: 'lite', paymentMethod: 'bank_transfer', bankCode: 'BCA' },
+        cookieA
+      )
+    );
+    expect(chkRes.status).toBe(201);
+    const chkJson = (await chkRes.json()) as {
+      activated: boolean;
+      session: { id: string; status: string; bank_code: string; total_transfer_idr: number };
+    };
+    expect(chkJson.activated).toBe(false);
+    expect(chkJson.session.status).toBe('pending');
+    expect(chkJson.session.bank_code).toBe('BCA');
+    expect(chkJson.session.total_transfer_idr).toBeGreaterThan(32000);
+
+    // Quota still blocked before transfer is confirmed & verified
+    const blockedRes = await createProjectHandler(
+      makeJsonRequest(
+        'http://localhost:3000/api/projects',
+        'POST',
+        { name: 'Proyek Tiga Terblokir', domain: 'web_saas', has_ai_features: false },
+        cookieA
+      )
+    );
+    expect(blockedRes.status).toBe(403);
+
+    // Cross-user isolation: User B cannot confirm or cancel User A's transfer session
+    const crossConfirm = await transferConfirmHandler(
+      makeJsonRequest(
+        'http://localhost:3000/api/billing/transfer/confirm',
+        'POST',
+        {
+          sessionId: chkJson.session.id,
+          senderBank: 'BCA',
+          senderName: 'Bambang',
+          transferReference: 'HIJACK',
+          transferDate: '2026-12-07',
+        },
+        cookieB
+      )
+    );
+    expect(crossConfirm.status).toBe(404);
+
+    // User A submits transfer confirmation
+    const confirmRes = await transferConfirmHandler(
+      makeJsonRequest(
+        'http://localhost:3000/api/billing/transfer/confirm',
+        'POST',
+        {
+          sessionId: chkJson.session.id,
+          senderBank: 'BCA',
+          senderName: 'Rina Transfer',
+          transferReference: 'TR-BCA-99210',
+          transferDate: '2026-12-07',
+        },
+        cookieA
+      )
+    );
+    expect(confirmRes.status).toBe(200);
+    const confirmJson = (await confirmRes.json()) as { session: { status: string } };
+    expect(confirmJson.session.status).toBe('awaiting_verification');
+
+    // User A verifies & activates transfer payment
+    const verifyRes = await transferVerifyHandler(
+      makeJsonRequest(
+        'http://localhost:3000/api/billing/transfer/verify',
+        'POST',
+        { sessionId: chkJson.session.id },
+        cookieA
+      )
+    );
+    expect(verifyRes.status).toBe(200);
+    const verifyJson = (await verifyRes.json()) as {
+      activated: boolean;
+      plan: string;
+      limit: number;
+    };
+    expect(verifyJson.activated).toBe(true);
+    expect(verifyJson.plan).toBe('lite');
+    expect(verifyJson.limit).toBe(3);
+
+    // Cookie updated / status shows active Lite plan and session history
+    const updatedCookieA = verifyRes.cookies.get(SESSION_COOKIE_NAME)?.value || cookieA;
+    const statusRes = await billingStatusHandler(
+      makeJsonRequest('http://localhost:3000/api/billing/status', 'GET', undefined, updatedCookieA)
+    );
+    expect(statusRes.status).toBe(200);
+    const statusJson = (await statusRes.json()) as {
+      plan: string;
+      sessions: Array<{ id: string; status: string }>;
+    };
+    expect(statusJson.plan).toBe('lite');
+    expect(statusJson.sessions.some((s) => s.id === chkJson.session.id && s.status === 'paid')).toBe(
+      true
+    );
+
+    // 3rd project now allowed
+    const p3Allowed = await createProjectHandler(
+      makeJsonRequest(
+        'http://localhost:3000/api/projects',
+        'POST',
+        { name: 'Proyek Tiga Berhasil', domain: 'web_saas', has_ai_features: false },
+        updatedCookieA
+      )
+    );
+    expect(p3Allowed.status).toBe(201);
+
+    // Create & cancel another transfer session
+    const chk2 = await checkoutHandler(
+      makeJsonRequest(
+        'http://localhost:3000/api/billing/checkout',
+        'POST',
+        { planId: 'corporate', paymentMethod: 'bank_transfer', bankCode: 'BRI' },
+        updatedCookieA
+      )
+    );
+    const chk2Json = (await chk2.json()) as { session: { id: string } };
+    const cancelRes = await transferCancelHandler(
+      makeJsonRequest(
+        'http://localhost:3000/api/billing/transfer/cancel',
+        'POST',
+        { sessionId: chk2Json.session.id },
+        updatedCookieA
+      )
+    );
+    expect(cancelRes.status).toBe(200);
+    const cancelJson = (await cancelRes.json()) as { session: { status: string } };
+    expect(cancelJson.session.status).toBe('cancelled');
+  });
+
+  it('detects all missed PRD chapters in Audit, fills skipped chapters, and rewrites specific chapters with isolation', async () => {
+    const regA = await registerHandler(
+      makeJsonRequest('http://localhost:3000/api/auth/register', 'POST', {
+        name: 'Dewi PM',
+        email: 'dewi@clasnet.id',
+        password: 'password123',
+      })
+    );
+    const cookieA = regA.cookies.get(SESSION_COOKIE_NAME)!.value;
+
+    const regB = await registerHandler(
+      makeJsonRequest('http://localhost:3000/api/auth/register', 'POST', {
+        name: 'Eko Lain',
+        email: 'eko@clasnet.id',
+        password: 'password123',
+      })
+    );
+    const cookieB = regB.cookies.get(SESSION_COOKIE_NAME)!.value;
+
+    const projRes = await createProjectHandler(
+      makeJsonRequest(
+        'http://localhost:3000/api/projects',
+        'POST',
+        {
+          name: 'Sistem Antrean Klinik',
+          description: 'Aplikasi reservasi antrean pasien dan rekam medis rawat jalan.',
+          domain: 'mobile_app',
+          has_ai_features: false,
+        },
+        cookieA
+      )
+    );
+    const proj = (await projRes.json()) as { id: string };
+
+    // Only fill Bab 1 (skipping Bab 2..5 and 7..11)
+    await updateSectionHandler(
+      makeJsonRequest(
+        `http://localhost:3000/api/projects/${proj.id}/sections/1`,
+        'PATCH',
+        {
+          content_markdown:
+            '<h1>1. Executive Summary</h1><p>Sistem antrean klinik digital untuk memangkas waktu tunggu pasien hingga 50% di seluruh poliklinik rawat jalan dan integrasi pendaftaran BPJS Kesehatan.</p>',
+          source: 'manual',
+        },
+        cookieA
+      ),
+      { params: Promise.resolve({ id: proj.id, section: '1' }) }
+    );
+
+    // Run Audit -> must flag missed chapters including Bab 3, 5, 8, 9, 11 (and skip Bab 6 since has_ai_features is false)
+    const auditRes = await runCritiqueHandler(
+      makeJsonRequest(
+        `http://localhost:3000/api/prd/${proj.id}/critique`,
+        'POST',
+        {},
+        cookieA
+      ),
+      { params: Promise.resolve({ id: proj.id }) }
+    );
+    expect(auditRes.status).toBe(201);
+    const auditJson = (await auditRes.json()) as {
+      issues: Array<{ sectionNumber: string; category: string; fixed: boolean }>;
+    };
+    const flaggedChapters = new Set(auditJson.issues.map((i) => i.sectionNumber));
+    expect(flaggedChapters.has('2')).toBe(true);
+    expect(flaggedChapters.has('3')).toBe(true);
+    expect(flaggedChapters.has('5')).toBe(true);
+    expect(flaggedChapters.has('8')).toBe(true);
+    expect(flaggedChapters.has('6')).toBe(false);
+
+    // Cross-user isolation on rewrite-section
+    const crossRewrite = await rewriteSectionHandler(
+      makeJsonRequest(
+        `http://localhost:3000/api/prd/${proj.id}/rewrite-section`,
+        'POST',
+        { mode: 'missing' },
+        cookieB
+      ),
+      { params: Promise.resolve({ id: proj.id }) }
+    );
+    expect(crossRewrite.status).toBe(404);
+
+    // Fill all missing chapters via rewrite-section (mode: 'missing')
+    const fillMissingRes = await rewriteSectionHandler(
+      makeJsonRequest(
+        `http://localhost:3000/api/prd/${proj.id}/rewrite-section`,
+        'POST',
+        { mode: 'missing' },
+        cookieA
+      ),
+      { params: Promise.resolve({ id: proj.id }) }
+    );
+    expect(fillMissingRes.status).toBe(200);
+    const fillJson = (await fillMissingRes.json()) as {
+      rewrittenCount: number;
+      updatedSections: Array<{ sectionNumber: string; content_markdown: string }>;
+    };
+    // 10 expected chapters minus Bab 1 = 9 missing chapters filled
+    expect(fillJson.rewrittenCount).toBe(9);
+    expect(fillJson.updatedSections.some((s) => s.sectionNumber === '6')).toBe(false);
+
+    // Rewrite a specific chapter (Bab 4) with custom direction
+    const rewriteBab4 = await rewriteSectionHandler(
+      makeJsonRequest(
+        `http://localhost:3000/api/prd/${proj.id}/rewrite-section`,
+        'POST',
+        {
+          sectionNumbers: ['4'],
+          mode: 'rewrite',
+          instruction: 'Fokus pada skenario antrean prioritas lansia dan cetak nomor antrean QR.',
+        },
+        cookieA
+      ),
+      { params: Promise.resolve({ id: proj.id }) }
+    );
+    expect(rewriteBab4.status).toBe(200);
+    const bab4Json = (await rewriteBab4.json()) as {
+      rewrittenCount: number;
+      updatedSections: Array<{ sectionNumber: string; content_markdown: string }>;
+    };
+    expect(bab4Json.rewrittenCount).toBe(1);
+    expect(bab4Json.updatedSections[0].content_markdown).toContain('Sistem Antrean Klinik');
+
+    // Verify all 10 expected sections exist in project
+    const secListRes = await listSectionsHandler(
+      makeJsonRequest(
+        `http://localhost:3000/api/projects/${proj.id}/sections`,
+        'GET',
+        undefined,
+        cookieA
+      ),
+      { params: Promise.resolve({ id: proj.id }) }
+    );
+    const secList = (await secListRes.json()) as Array<{ section_number: string }>;
+    expect(secList).toHaveLength(10);
   });
 });

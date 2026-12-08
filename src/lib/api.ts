@@ -121,6 +121,26 @@ export interface ApplyFixResponse {
   message: string;
 }
 
+export interface RewriteSectionsRequest {
+  sectionNumber?: string;
+  sectionNumbers?: string[];
+  mode?: 'missing' | 'rewrite' | 'audit_and_rewrite';
+  instruction?: string;
+}
+
+export interface RewriteSectionsResponse {
+  updatedSections: Array<{
+    sectionNumber: string;
+    title: string;
+    content_markdown: string;
+  }>;
+  rewrittenCount: number;
+  provider: string;
+  model: string;
+  mode: 'llm' | 'fallback';
+  message: string;
+}
+
 export interface UpdateProjectInput {
   name?: string;
   description?: string | null;
@@ -232,6 +252,11 @@ export const api = {
       fetchAPI<ApplyFixResponse>(`/critique/${critiqueId}/apply-fix`, {
         method: 'POST',
         body: JSON.stringify({ applyAll: true }),
+      }),
+    rewriteSections: (prdOrProjectId: string, payload: RewriteSectionsRequest) =>
+      fetchAPI<RewriteSectionsResponse>(`/prd/${prdOrProjectId}/rewrite-section`, {
+        method: 'POST',
+        body: JSON.stringify(payload),
       }),
   },
 };
